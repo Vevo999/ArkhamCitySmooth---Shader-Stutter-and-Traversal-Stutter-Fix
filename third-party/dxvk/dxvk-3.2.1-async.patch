@@ -1,0 +1,675 @@
+diff --git a/src/d3d11/d3d11.def b/src/d3d11/d3d11.def
+index d406ba0..0ae2111 100644
+--- a/src/d3d11/d3d11.def
++++ b/src/d3d11/d3d11.def
+@@ -4,3 +4,4 @@ EXPORTS
+     D3D11CreateDevice @22
+     D3D11CreateDeviceAndSwapChain @23
+     D3D11On12CreateDevice @24
++    ArkhamSmoothReserve
+diff --git a/src/d3d11/d3d11_main.cpp b/src/d3d11/d3d11_main.cpp
+index 9e3a126..38dc86f 100644
+--- a/src/d3d11/d3d11_main.cpp
++++ b/src/d3d11/d3d11_main.cpp
+@@ -3,6 +3,7 @@
+ #include "../dxgi/dxgi_adapter.h"
+ 
+ #include "../dxvk/dxvk_instance.h"
++#include "../dxvk/dxvk_pacer.h"
+ 
+ #include "d3d11_device.h"
+ #include "d3d11_enums.h"
+@@ -14,6 +15,20 @@ namespace dxvk {
+   
+ extern "C" {
+   using namespace dxvk;
++
++  // Used by the ArkhamSmooth DLL to control the frame reserve:
++  // 0 = off, 1 = on, 2 = only read the statistics, 3 = even out frames
++  DLLEXPORT void __cdecl ArkhamSmoothReserve(
++          uint32_t            mode,
++          uint64_t            interval,
++          DxvkReserveStats*   stats) {
++    if (mode < 4u && mode != 2u)
++      DxvkFramePacer::get().setMode(DxvkPacerMode(mode), interval);
++
++    if (stats && stats->size >= sizeof(DxvkReserveStats))
++      DxvkFramePacer::get().getStats(*stats);
++  }
++
+   
+   HRESULT D3D11InternalCreateDevice(
+           IDXGIFactory*       pFactory,
+diff --git a/src/dxvk/dxvk_graphics.cpp b/src/dxvk/dxvk_graphics.cpp
+index e3f110d..a1f5c72 100644
+--- a/src/dxvk/dxvk_graphics.cpp
++++ b/src/dxvk/dxvk_graphics.cpp
+@@ -1115,6 +1115,14 @@ namespace dxvk {
+       if (!this->validatePipelineState(state, true))
+         return DxvkGraphicsPipelineHandle();
+ 
++      if (m_device->config().enableAsyncPipelines) {
++        instance = this->tryCreateInstanceAsync(state);
++
++        return instance
++          ? instance->getHandle()
++          : DxvkGraphicsPipelineHandle();
++      }
++
+       // Prevent other threads from adding new instances and check again
+       std::unique_lock<dxvk::mutex> lock(m_mutex);
+       instance = this->findInstance(state);
+@@ -1139,8 +1147,180 @@ namespace dxvk {
+   }
+ 
+ 
++  DxvkGraphicsPipelineInstance* DxvkGraphicsPipeline::tryCreateInstanceAsync(
++    const DxvkGraphicsPipelineStateInfo& state) {
++    std::unique_lock<dxvk::mutex> lock(m_mutex);
++    auto instance = this->findInstance(state);
++
++    if (instance)
++      return instance;
++
++    if (m_pendingStates.find(state) != m_pendingStates.end())
++      return nullptr;
++
++    VkPipeline baseHandle = VK_NULL_HANDLE;
++    VkPipeline fastHandle = VK_NULL_HANDLE;
++
++    bool canCreateBasePipeline = this->canCreateBasePipeline(state);
++
++    if (canCreateBasePipeline) {
++      if (!this->prepareLibraries())
++        return nullptr;
++
++      baseHandle = this->getBasePipeline(state);
++    }
++
++    if (!baseHandle) {
++      fastHandle = this->getCachedOptimizedPipeline(state);
++
++      if (!fastHandle) {
++        m_pendingStates.insert(state);
++        lock.unlock();
++
++        Logger::info(str::format("Async pipeline: ", m_debugName, " (",
++          canCreateBasePipeline ? std::string("link failed") : describeBasePipelineIssue(state), ")"));
++
++        m_workers->compileGraphicsPipeline(this, state, DxvkPipelinePriority::High);
++        return nullptr;
++      }
++    }
++
++    m_stats->numGraphicsPipelines += 1;
++    instance = m_pipelines.add(state, baseHandle, fastHandle, computeAttachmentMask(state));
++    lock.unlock();
++
++    // If necessary, compile an optimized pipeline variant
++    if (!fastHandle)
++      m_workers->compileGraphicsPipeline(this, state, DxvkPipelinePriority::Low);
++
++    return instance;
++  }
++
++
++  bool DxvkGraphicsPipeline::prepareLibraries() {
++    bool ready = true;
++
++    auto prepare = [this, &ready] (DxvkShaderPipelineLibrary* library) {
++      bool dispatch = false;
++
++      if (!library->preparePipeline(dispatch))
++        ready = false;
++
++      if (dispatch) {
++        Logger::info(str::format("Async library: ", m_debugName));
++        m_workers->compilePipelineLibrary(library, DxvkPipelinePriority::High);
++      }
++    };
++
++    prepare(m_vsLibrary);
++
++    if (!m_flags.test(DxvkGraphicsPipelineFlag::HasRasterizerDiscard))
++      prepare(m_fsLibrary);
++
++    return ready;
++  }
++
++
++  VkPipeline DxvkGraphicsPipeline::getCachedOptimizedPipeline(
++    const DxvkGraphicsPipelineStateInfo& state) {
++    if (!m_device->features().vk13.pipelineCreationCacheControl)
++      return VK_NULL_HANDLE;
++
++    DxvkGraphicsPipelineFastInstanceKey key(m_device,
++      m_shaders, state, m_specConstantMask);
++
++    { std::unique_lock lock(m_fastMutex);
++      auto entry = m_fastPipelines.find(key);
++
++      if (entry != m_fastPipelines.end()) {
++        return entry->second.status.load() == VK_NOT_READY
++          ? VK_NULL_HANDLE
++          : entry->second.pipeline;
++      }
++    }
++
++    auto [status, handle] = createOptimizedPipeline(key,
++      VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
++
++    if (!handle)
++      return VK_NULL_HANDLE;
++
++    std::unique_lock lock(m_fastMutex);
++
++    auto entry = m_fastPipelines.emplace(std::piecewise_construct,
++      std::tuple(key),
++      std::tuple(status, handle));
++
++    if (!entry.second) {
++      // A worker started to compile the same pipeline in the meantime
++      this->destroyVulkanPipeline(handle);
++
++      return entry.first->second.status.load() == VK_NOT_READY
++        ? VK_NULL_HANDLE
++        : entry.first->second.pipeline;
++    }
++
++    return handle;
++  }
++
++
++  std::string DxvkGraphicsPipeline::describeBasePipelineIssue(
++    const DxvkGraphicsPipelineStateInfo& state) const {
++    std::stringstream str;
++    uint32_t ilAttributeMask = 0u;
++
++    for (uint32_t i = 0; i < state.il.attributeCount(); i++)
++      ilAttributeMask |= 1u << state.ilAttributes[i].location();
++
++    if ((m_vsIn & ilAttributeMask) != m_vsIn)
++      str << "missing vertex inputs 0x" << std::hex << (m_vsIn & ~ilAttributeMask) << std::dec << "; ";
++    if (state.rs.polygonMode() != VK_POLYGON_MODE_FILL)
++      str << "polygon mode; ";
++    if (!state.rs.depthClipEnable())
++      str << "no depth clip; ";
++    if (m_shaders.tcs && m_shaders.tcs->metadata().patchVertexCount != state.ia.patchVertexCount())
++      str << "patch size; ";
++    if (state.useDualSourceBlending())
++      str << "dual source blending; ";
++    if (state.useSampleLocations())
++      str << "sample locations; ";
++
++    for (uint32_t i = 0; i < MaxNumRenderTargets; i++) {
++      if ((m_fsOut & (1u << i)) && state.writesRenderTarget(i)
++       && !util::isIdentityMapping(state.omSwizzle[i].mapping()))
++        str << "swizzle on target " << i << "; ";
++    }
++
++    str << "samples " << uint32_t(state.ms.sampleCount());
++    return str.str();
++  }
++
++
+   void DxvkGraphicsPipeline::compilePipeline(
+     const DxvkGraphicsPipelineStateInfo& state) {
++    if (m_device->config().enableAsyncPipelines) {
++      std::unique_lock<dxvk::mutex> lock(m_mutex);
++
++      if (m_pendingStates.find(state) != m_pendingStates.end()) {
++        // Do not hold the lock while compiling, otherwise the
++        // rendering thread would have to wait for it after all.
++        lock.unlock();
++        VkPipeline pipeline = this->getOptimizedPipeline(state);
++        lock.lock();
++
++        if (!pipeline)
++          this->logPipelineState(LogLevel::Error, state);
++
++        if (!this->findInstance(state)) {
++          m_stats->numGraphicsPipelines += 1;
++          m_pipelines.add(state, VK_NULL_HANDLE, pipeline, computeAttachmentMask(state));
++        }
++
++        m_pendingStates.erase(state);
++        return;
++      }
++    }
++
+     if (m_device->config().enableGraphicsPipelineLibrary == Tristate::True)
+       return;
+ 
+@@ -1478,7 +1658,8 @@ namespace dxvk {
+ 
+ 
+   std::pair<VkResult, VkPipeline> DxvkGraphicsPipeline::createOptimizedPipeline(
+-    const DxvkGraphicsPipelineFastInstanceKey& key) const {
++    const DxvkGraphicsPipelineFastInstanceKey& key,
++          VkPipelineCreateFlags2               createFlags) const {
+     auto vk = m_device->vkd();
+     auto layout = m_layout.getLayout(DxvkPipelineLayoutType::Merged);
+ 
+@@ -1495,6 +1676,7 @@ namespace dxvk {
+       stageInfo.addStage(m_shaders.fs->metadata(), getShaderCode(*m_shaders.fs, key.shState.fsInfo), &key.scState.scInfo);
+ 
+     VkPipelineCreateFlags2CreateInfo flags = { VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO };
++    flags.flags = createFlags;
+ 
+     if (!m_flags.test(DxvkGraphicsPipelineFlag::HasRasterizerDiscard)) {
+       if (key.foState.feedbackLoop & VK_IMAGE_ASPECT_COLOR_BIT)
+@@ -1538,7 +1720,9 @@ namespace dxvk {
+     VkResult vr = vk->vkCreateGraphicsPipelines(vk->device(), VK_NULL_HANDLE, 1, &info, nullptr, &pipeline);
+ 
+     if (vr != VK_SUCCESS) {
+-      Logger::err(str::format("DxvkGraphicsPipeline: Failed to compile pipeline: ", vr));
++      if (vr != VK_PIPELINE_COMPILE_REQUIRED_EXT)
++        Logger::err(str::format("DxvkGraphicsPipeline: Failed to compile pipeline: ", vr));
++
+       return std::make_pair(vr, VK_NULL_HANDLE);
+     }
+ 
+diff --git a/src/dxvk/dxvk_graphics.h b/src/dxvk/dxvk_graphics.h
+index 5deb78f..b778003 100644
+--- a/src/dxvk/dxvk_graphics.h
++++ b/src/dxvk/dxvk_graphics.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <unordered_set>
++
+ #include <mutex>
+ 
+ #include "dxvk_bind_mask.h"
+@@ -669,6 +671,21 @@ namespace dxvk {
+       DxvkGraphicsPipelineFastInstanceObject,
+       DxvkHash, DxvkEq> m_fastPipelines;
+ 
++    // States being compiled on a worker, protected by m_mutex
++    std::unordered_set<DxvkGraphicsPipelineStateInfo,
++      DxvkHash, DxvkEq> m_pendingStates;
++
++    DxvkGraphicsPipelineInstance* tryCreateInstanceAsync(
++      const DxvkGraphicsPipelineStateInfo& state);
++
++    bool prepareLibraries();
++
++    VkPipeline getCachedOptimizedPipeline(
++      const DxvkGraphicsPipelineStateInfo& state);
++
++    std::string describeBasePipelineIssue(
++      const DxvkGraphicsPipelineStateInfo& state) const;
++
+     DxvkGraphicsPipelineInstance* createInstance(
+       const DxvkGraphicsPipelineStateInfo& state,
+             bool                           doCreateBasePipeline);
+@@ -689,7 +706,8 @@ namespace dxvk {
+       const DxvkGraphicsPipelineStateInfo& state);
+ 
+     std::pair<VkResult, VkPipeline> createOptimizedPipeline(
+-      const DxvkGraphicsPipelineFastInstanceKey& key) const;
++      const DxvkGraphicsPipelineFastInstanceKey& key,
++            VkPipelineCreateFlags2         createFlags = 0u) const;
+ 
+     void destroyBasePipelines();
+ 
+diff --git a/src/dxvk/dxvk_options.cpp b/src/dxvk/dxvk_options.cpp
+index ed52368..a713ba4 100644
+--- a/src/dxvk/dxvk_options.cpp
++++ b/src/dxvk/dxvk_options.cpp
+@@ -7,6 +7,7 @@ namespace dxvk {
+     enableMemoryDefrag    = config.getOption<Tristate>("dxvk.enableMemoryDefrag",     Tristate::Auto);
+     numCompilerThreads    = config.getOption<int32_t> ("dxvk.numCompilerThreads",     0);
+     enableGraphicsPipelineLibrary = config.getOption<Tristate>("dxvk.enableGraphicsPipelineLibrary", Tristate::Auto);
++    enableAsyncPipelines  = config.getOption<bool>    ("dxvk.enableAsyncPipelines",   true);
+     enableDescriptorHeap  = config.getOption<Tristate>("dxvk.enableDescriptorHeap",   Tristate::Auto);
+     enableDescriptorBuffer = config.getOption<Tristate>("dxvk.enableDescriptorBuffer", Tristate::Auto);
+     enableDescriptorUpdateTemplates = config.getOption<bool>("dxvk.enableDescriptorUpdateTemplates", false);
+diff --git a/src/dxvk/dxvk_options.h b/src/dxvk/dxvk_options.h
+index 994fa9e..c4bd86c 100644
+--- a/src/dxvk/dxvk_options.h
++++ b/src/dxvk/dxvk_options.h
+@@ -24,6 +24,10 @@ namespace dxvk {
+     /// Enable graphics pipeline library
+     Tristate enableGraphicsPipelineLibrary = Tristate::Auto;
+ 
++    /// ArkhamSmooth: compile pipelines that the driver does not have
++    /// cached on worker threads, and skip draws until they are ready
++    bool enableAsyncPipelines = true;
++
+     /// Enable descriptor heap
+     Tristate enableDescriptorHeap = Tristate::Auto;
+ 
+diff --git a/src/dxvk/dxvk_pacer.cpp b/src/dxvk/dxvk_pacer.cpp
+new file mode 100644
+index 0000000..684f973
+--- /dev/null
++++ b/src/dxvk/dxvk_pacer.cpp
+@@ -0,0 +1,77 @@
++#include <algorithm>
++#include <cstdlib>
++
++#include "dxvk_pacer.h"
++
++#include "../util/util_sleep.h"
++
++namespace dxvk {
++
++  DxvkFramePacer DxvkFramePacer::s_instance;
++
++
++  void DxvkFramePacer::waitForPresent() {
++    DxvkPacerMode mode = m_mode.load();
++    bool active = mode != DxvkPacerMode::Off;
++    int64_t interval = int64_t(m_interval.load());
++
++    int64_t frequency = dxvk::high_resolution_clock::get_frequency();
++    int64_t ready = dxvk::high_resolution_clock::get_counter();
++    int64_t now = ready;
++
++    int64_t elapsed = ready - m_lastPresent;
++    int64_t limit = 2 * interval;
++
++    if (mode == DxvkPacerMode::Even) {
++      // The game may run below the frame rate limit, so follow its usual
++      // frame time. Aim a little earlier so that waiting does not add up.
++      m_usual += (std::clamp(elapsed, interval / 2, 2 * interval) - m_usual) / 16;
++      limit = 3 * interval / 10;
++      interval = std::max(interval, m_usual);
++    }
++
++    // Never hold a frame for longer than two intervals, and start over after
++    // a long gap. Shorten the interval a little to drain the reserve once it
++    // is no longer wanted.
++    if (interval > 0 && (active || m_wait > 0) && elapsed < 8 * interval) {
++      int64_t step = mode == DxvkPacerMode::Reserve ? interval : interval - interval / 40;
++      int64_t target = std::min(m_lastPresent + step, ready + limit);
++
++      if (target > ready) {
++        auto delay = std::chrono::nanoseconds((target - ready) * 1000000000ll / frequency);
++        auto t0 = dxvk::high_resolution_clock::now();
++        Sleep::sleepUntil(t0, t0 + delay);
++        now = dxvk::high_resolution_clock::get_counter();
++      }
++    }
++
++    int64_t wait = now - ready;
++
++    if (active && interval > 0 && m_lastPresent) {
++      std::lock_guard lock(m_mutex);
++      int64_t shown = now - m_lastPresent;
++      m_stats.presents += 1u;
++      m_stats.waitSum += uint64_t(wait);
++      m_stats.longest = std::max(m_stats.longest, uint64_t(shown));
++
++      if (100 * shown > 135 * interval)
++        m_stats.late += 1u;
++      else if (m_wait - wait > interval / 4)
++        m_stats.stalls += 1u;
++
++      if (10 * std::abs(shown - interval) > interval)
++        m_stats.uneven += 1u;
++    }
++
++    m_wait = wait;
++    m_lastPresent = now;
++  }
++
++
++  void DxvkFramePacer::getStats(DxvkReserveStats& stats) {
++    std::lock_guard lock(m_mutex);
++    stats = m_stats;
++    stats.size = sizeof(stats);
++  }
++
++}
+diff --git a/src/dxvk/dxvk_pacer.h b/src/dxvk/dxvk_pacer.h
+new file mode 100644
+index 0000000..35d7fb2
+--- /dev/null
++++ b/src/dxvk/dxvk_pacer.h
+@@ -0,0 +1,85 @@
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++
++#include "../util/thread.h"
++#include "../util/util_time.h"
++
++namespace dxvk {
++
++  /**
++   * \brief Frame reserve state, shared with ArkhamSmooth
++   *
++   * All times are in QPC ticks.
++   */
++  struct DxvkReserveStats {
++    uint32_t size;          ///< Size of the structure, set by the caller
++    uint32_t presents;      ///< Frames shown while the reserve was wanted
++    uint32_t late;          ///< Frames among them shown over 1.35 intervals after the last one
++    uint32_t stalls;        ///< Frames that became ready late, but were shown in time
++    uint64_t longest;       ///< Longest time between two frames
++    uint64_t waitSum;       ///< Sum of the times that finished frames waited
++    uint32_t uneven;        ///< Frames shown over 10% earlier or later than the usual interval
++    uint32_t reserved;
++  };
++
++  enum class DxvkPacerMode : uint32_t {
++    Off     = 0,  ///< Only drains what is left of the reserve
++    Reserve = 1,  ///< Holds frames back for up to two intervals
++    Even    = 3,  ///< Only evens out small differences between frames
++  };
++
++  /**
++   * \brief Frame pacer
++   *
++   * While an area loads, holds finished frames back for a moment and
++   * shows them at a fixed interval, so that a short stall of the game
++   * uses up the held time instead of showing. Runs on the submission
++   * thread, which makes the frames behind the held one pile up.
++   *
++   * The even mode never waits longer than 30% of an interval, so frames
++   * do not pile up and input latency stays low.
++   */
++  class DxvkFramePacer {
++
++  public:
++
++    static DxvkFramePacer& get() { return s_instance; }
++
++    /**
++     * \brief Sets mode
++     *
++     * \param [in] mode Pacer mode
++     * \param [in] interval Time between frames
++     */
++    void setMode(DxvkPacerMode mode, uint64_t interval) {
++      m_interval.store(interval);
++      m_mode.store(mode);
++    }
++
++    void getStats(DxvkReserveStats& stats);
++
++    /**
++     * \brief Waits until the next frame should be shown
++     */
++    void waitForPresent();
++
++  private:
++
++    std::atomic<DxvkPacerMode> m_mode = { DxvkPacerMode::Off };
++    std::atomic<uint64_t>      m_interval = { 0u };
++
++    // Only accessed by the submission thread
++    int64_t   m_lastPresent = 0;
++    int64_t   m_wait = 0;
++    int64_t   m_usual = 0;
++
++    dxvk::mutex       m_mutex;
++    DxvkReserveStats  m_stats = { };
++
++    static DxvkFramePacer s_instance;
++
++  };
++
++}
+diff --git a/src/dxvk/dxvk_pipemanager.cpp b/src/dxvk/dxvk_pipemanager.cpp
+index 39e3cf0..5495e65 100644
+--- a/src/dxvk/dxvk_pipemanager.cpp
++++ b/src/dxvk/dxvk_pipemanager.cpp
+@@ -179,6 +179,8 @@ namespace dxvk {
+     m_workers   (device) {
+     Logger::info(str::format("Graphics pipeline libraries ",
+       (m_device->canUseGraphicsPipelineLibrary() ? "supported" : "not supported")));
++    Logger::info(str::format("ArkhamSmooth build, async pipelines ",
++      (m_device->config().enableAsyncPipelines ? "enabled" : "disabled")));
+ 
+     if (!m_device->canUseDescriptorHeap())
+       m_specLayout = createSpecDataSetLayout();
+diff --git a/src/dxvk/dxvk_queue.cpp b/src/dxvk/dxvk_queue.cpp
+index dbbdbec..60673f6 100644
+--- a/src/dxvk/dxvk_queue.cpp
++++ b/src/dxvk/dxvk_queue.cpp
+@@ -1,4 +1,5 @@
+ #include "dxvk_device.h"
++#include "dxvk_pacer.h"
+ #include "dxvk_queue.h"
+ 
+ namespace dxvk {
+@@ -147,6 +148,9 @@ namespace dxvk {
+       // device loss so that drivers get a chance to recover
+       VkResult status = m_lastError;
+ 
++      if (entry.present.presenter != nullptr && status != VK_ERROR_DEVICE_LOST)
++        DxvkFramePacer::get().waitForPresent();
++
+       if (status != VK_ERROR_DEVICE_LOST) {
+         std::lock_guard<dxvk::mutex> lock(m_mutexQueue);
+ 
+diff --git a/src/dxvk/dxvk_shader.cpp b/src/dxvk/dxvk_shader.cpp
+index a375b65..a6479fc 100644
+--- a/src/dxvk/dxvk_shader.cpp
++++ b/src/dxvk/dxvk_shader.cpp
+@@ -238,6 +238,21 @@ namespace dxvk {
+   void DxvkShaderPipelineLibrary::compilePipeline() {
+     std::lock_guard lock(m_mutex);
+ 
++    if (std::exchange(m_asyncCompile, false)) {
++      // A draw is waiting for this pipeline, so keep it around
++      // rather than relying on the driver's cache.
++      if (!m_pipeline) {
++        auto pipeline = compileShaderPipelineLocked();
++
++        if (pipeline.handle)
++          m_pipeline = pipeline;
++        else
++          m_asyncFailed = true;
++      }
++
++      return;
++    }
++
+     // Skip if a pipeline has already been compiled
+     if (m_compiledOnce)
+       return;
+@@ -261,6 +276,55 @@ namespace dxvk {
+   }
+ 
+ 
++  bool DxvkShaderPipelineLibrary::preparePipeline(bool& dispatch) {
++    dispatch = false;
++
++    // Workers hold the lock while compiling. Loading a pipeline from the
++    // driver's cache is quick and worth waiting for, compiling one is not.
++    auto start = dxvk::high_resolution_clock::now();
++
++    while (!m_mutex.try_lock()) {
++      if (dxvk::high_resolution_clock::now() - start > std::chrono::milliseconds(2))
++        return false;
++
++      dxvk::this_thread::yield();
++    }
++
++    std::unique_lock lock(m_mutex, std::adopt_lock);
++
++    if (m_pipeline || m_asyncFailed || !m_shaders.getShaderCount())
++      return true;
++
++    if (m_asyncCompile)
++      return false;
++
++    compileShaders();
++
++    if (!canCreatePipelineLibrary())
++      return true;
++
++    if (canUsePipelineCacheControl()) {
++      for (uint32_t i = 0u; i < m_shaders.getShaderCount(); i++)
++        this->getModuleIdentifier(m_shaders.getShader(i)->metadata().stage);
++
++      auto pipeline = this->compileShaderPipeline(VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
++
++      if (pipeline.handle) {
++        if (!std::exchange(m_compiledOnce, true))
++          m_manager->m_stats.numGraphicsLibraries += 1;
++
++        this->notifyLibraryCompile();
++        m_pipeline = pipeline;
++        return true;
++      }
++    }
++
++    m_asyncCompile = true;
++    dispatch = true;
++    return false;
++  }
++
++
+   void DxvkShaderPipelineLibrary::destroyShaderPipelineLocked() {
+     auto vk = m_device->vkd();
+ 
+diff --git a/src/dxvk/dxvk_shader.h b/src/dxvk/dxvk_shader.h
+index c3628ba..5b30570 100644
+--- a/src/dxvk/dxvk_shader.h
++++ b/src/dxvk/dxvk_shader.h
+@@ -661,6 +661,17 @@ namespace dxvk {
+      */
+     void compilePipeline();
+ 
++    /**
++     * \brief Prepares pipeline without compiling anything
++     *
++     * Succeeds if \ref acquirePipelineHandle can return right away, either
++     * because the pipeline exists or because the driver has it cached.
++     * \param [out] dispatch Set if the caller must queue the library for
++     *    compilation. Only set once until that compilation finishes.
++     * \returns \c true if the pipeline is ready
++     */
++    bool preparePipeline(bool& dispatch);
++
+   private:
+ 
+     DxvkDevice*                     m_device = nullptr;
+@@ -668,6 +679,9 @@ namespace dxvk {
+ 
+     DxvkShaderPipelineLibraryKey    m_shaders;
+ 
++    bool                            m_asyncCompile = false;
++    bool                            m_asyncFailed  = false;
++
+     std::optional<DxvkPipelineBindings> m_layout;
+ 
+     dxvk::mutex                     m_mutex;
+diff --git a/src/dxvk/meson.build b/src/dxvk/meson.build
+index 29b6d44..b125922 100644
+--- a/src/dxvk/meson.build
++++ b/src/dxvk/meson.build
+@@ -64,6 +64,7 @@ dxvk_src = [
+   'dxvk_pipelayout.cpp',
+   'dxvk_pipemanager.cpp',
+   'dxvk_platform_exts.cpp',
++  'dxvk_pacer.cpp',
+   'dxvk_presenter.cpp',
+   'dxvk_queue.cpp',
+   'dxvk_sampler.cpp',

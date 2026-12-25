@@ -1,0 +1,15 @@
+# Built files
+/install/
+/dist/
+*.zip
+*.dll
+*.exe
+
+# Never commit: game files, captured game code, logs and saves
+trechos.bin
+*.log
+*.log.anterior
+*.upk
+*.tfc
+*.sgd
+precompile.txt

@@ -1,0 +1,7 @@
+LIBRARY dinput8.dll
+EXPORTS
+  DirectInput8Create=Proxy_DirectInput8Create@20 @1
+  DllCanUnloadNow=Proxy_DllCanUnloadNow@0 @2 PRIVATE
+  DllGetClassObject=Proxy_DllGetClassObject@12 @3 PRIVATE
+  DllRegisterServer=Proxy_DllRegisterServer@0 @4 PRIVATE
+  DllUnregisterServer=Proxy_DllUnregisterServer@0 @5 PRIVATE

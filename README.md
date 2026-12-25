@@ -1,0 +1,73 @@
+<p align="center"><img src="docs/cover.jpg" alt="ArkhamSmooth, stutter fix for Batman: Arkham City GOTY"></p>
+
+**English** | [Português](README.pt-BR.md)
+
+# ArkhamSmooth
+
+A DLL that reduces stutter in Batman: Arkham City GOTY on PC, made for the game's DirectX 11 mode.
+
+### [⬇ Download ArkhamSmooth.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/releases/latest/download/ArkhamSmooth.zip)
+
+> [!WARNING]
+> **Do not use any other fps limiter.** Turn off limits in RivaTuner (RTSS), the NVIDIA or AMD panel and any other tool. ArkhamSmooth has its own limiter, and two of them fight each other: with RivaTuner active alongside it, the average fell from 199 fps to 165, and then to about 100.
+
+> [!IMPORTANT]
+> **Wait for the shaders the first time.** A window prepares all of the game's shaders before the game opens. Let it finish, and the game opens by itself. It took 6 minutes on a Ryzen 7 9800X3D with an RTX 5090, and other PCs will vary. It runs again after a video driver update.
+
+## Install
+
+1. Close the game. In Steam, right-click it and choose **Manage > Browse local files**.
+2. Open `Binaries\Win32`. If `dinput8.dll`, `d3d11.dll`, `dxgi.dll` or `d3d9.dll` are already there, save a copy of them first.
+3. Extract everything in the zip into `Binaries\Win32`.
+4. Keep **DirectX 11 on** in the launcher.
+5. Turn off every other fps limiter.
+6. Open the game and wait for the shaders.
+
+You need 64-bit Windows and a video driver that [DXVK supports](https://github.com/doitsujin/dxvk/wiki/Driver-support). Tested only on the Steam version, on one PC (Ryzen 7 9800X3D, RTX 5090).
+
+## Works with the Advanced Launcher
+
+ArkhamSmooth is compatible with the [Advanced Launcher](https://www.nexusmods.com/batmanarkhamcity/mods/406) by Neato ([source](https://github.com/neatodev/CityLauncher)), and the two are used together on the test PC. Choose your graphics options in the launcher as usual.
+
+These are the settings that ArkhamSmooth decides instead of the launcher. Change them in `ArkhamSmooth.ini`:
+
+| Setting | With ArkhamSmooth | In `ArkhamSmooth.ini` |
+|---|---|---|
+| DirectX 11 | On | `DX11` |
+| VSync | Off. Without G-Sync or FreeSync, set it to 1 if the image tears | `VSync` |
+| Fps limit | ArkhamSmooth's limiter replaces the game's: 5% below your monitor's Hz, 200 at most. A lower limit set in the launcher is respected | `FpsCap`, `VrrMargin` |
+| Mouse smoothing | Off | `DirectMouse` |
+| Texture memory | 2047 MB, the most the game accepts | `PoolSize` |
+| Detail distance of characters, effects, decals and debris | Increased | `[Override:SystemSettings]` |
+| Time between memory cleanings | 300 s | `[Override:Engine.Engine]` |
+
+## What it does
+
+- Prepares all of the game's shaders before the first play, and builds new combinations in the background.
+- Reads the game files into RAM ahead of time.
+- Limits fps precisely and evens out the time between frames.
+- Speeds up the signals between the game's threads.
+- Skips the pauses caused by disconnected gamepads and by repeated searches for missing files.
+
+It changes nothing in the game's files on disk. It does not remove every stutter: in crossings of the map on the test PC (version 1.6.11, 4K, MSAA 4x), fps held at 199 with a limit of 200, but short jumps of 8 to 15 ms remained, about 60 a minute. Many of them come from the game's own memory cleaning.
+
+## If something goes wrong
+
+- **An object flickers:** `AsyncPipelines=0`
+- **The game freezes:** `FpsCap=120`. If it still freezes, `FastEvents=0`
+- **Low or uneven fps:** check that no other fps limiter is on
+- **Prepare the shaders again:** delete `ArkhamSmooth\precompile.txt`
+
+`ArkhamSmooth.log` lists the stutters and what was happening in each one. It contains folder paths, which can include your Windows user name, so check it before sharing. The log and the shader window are in Portuguese.
+
+**Uninstall:** delete the `ArkhamSmooth` folder, `ArkhamSmooth.ini`, `ArkhamSmooth.log`, `README-LEIAME.txt`, `dinput8.dll`, `d3d11.dll`, `dxgi.dll` and `d3d9.dll`, then put back the files you saved in step 2.
+
+## Build
+
+`src/build.sh` builds `dinput8.dll` and the shader preparer with mingw-w64 (i686). `d3d11.dll` and `dxgi.dll` are DXVK 3.2.1 with [this patch](third-party/dxvk/dxvk-3.2.1-async.patch), built for 32-bit as DXVK's own instructions describe. `src/test-gcmark.cpp` needs a capture of the game's code, which is not included.
+
+## Credits and legal
+
+This is an unofficial fan project. It is not affiliated with or endorsed by Warner Bros., Rocksteady or DC. Batman: Arkham City and the art on the cover belong to their owners. No game files are included, and you need your own copy of the game.
+
+[DXVK](https://github.com/doitsujin/dxvk) is by Philip Rebohle and contributors, under the [zlib license](third-party/dxvk/LICENSE). The `d3d11.dll` and `dxgi.dll` here are modified versions, so please do not report their problems to DXVK.
