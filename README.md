@@ -6,7 +6,9 @@
 
 A DLL that reduces stutter in Batman: Arkham City GOTY on PC, made for the game's DirectX 11 mode.
 
-### [⬇ Download ArkhamSmooth.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/releases/latest/download/ArkhamSmooth.zip)
+### [⬇ Download ArkhamSmooth.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/raw/main/download/ArkhamSmooth.zip)
+
+Version 1.6.15, 9 MB
 
 > [!WARNING]
 > **Do not use any other fps limiter.** Turn off limits in RivaTuner (RTSS), the NVIDIA or AMD panel and any other tool. ArkhamSmooth has its own limiter, and two of them fight each other: with RivaTuner active alongside it, the average fell from 199 fps to 165, and then to about 100.

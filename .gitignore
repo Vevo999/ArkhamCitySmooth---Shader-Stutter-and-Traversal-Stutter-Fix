@@ -2,6 +2,7 @@
 /install/
 /dist/
 *.zip
+!/download/ArkhamSmooth.zip
 *.dll
 *.exe
 
