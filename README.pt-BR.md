@@ -6,12 +6,14 @@
 
 Uma DLL que reduz os engasgos do Batman: Arkham City GOTY no PC, feita para o modo DirectX 11 do jogo.
 
-### [⬇ Baixar ArkhamSmooth.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/raw/main/download/ArkhamSmooth.zip)
+## Download
 
-Versão 1.6.15, 9 MB
+### [⬇ Windows: ArkhamSmooth-Windows.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/raw/main/download/ArkhamSmooth-Windows.zip)
+
+Versão 1.6.21, 9 MB. Para atualizar, extraia por cima da versão antiga, inclusive o `ArkhamSmooth.ini`.
 
 > [!WARNING]
-> **Não use nenhum outro limitador de fps.** Desligue os limites do RivaTuner (RTSS), do painel da NVIDIA ou da AMD e de qualquer outro programa. O ArkhamSmooth tem o próprio limitador, e dois juntos brigam: com o RivaTuner ativo ao mesmo tempo, a média caiu de 199 fps para 165 e depois para perto de 100.
+> **Não use nenhum outro limitador de fps.** Desligue os limites do RivaTuner (RTSS), do painel da NVIDIA ou da AMD e de qualquer outro programa. O ArkhamSmooth tem o próprio limitador, e dois juntos se atrapalham: em um teste com os dois ligados, o fps ficou em 165, o limite do RivaTuner, em vez de 200.
 
 > [!IMPORTANT]
 > **Espere os shaders na primeira vez.** Uma janela prepara todos os shaders antes de o jogo abrir. Deixe terminar, e o jogo abre sozinho. Levou 6 minutos em um Ryzen 7 9800X3D com RTX 5090, e em outros PCs varia. Ela aparece de novo depois de atualizar o driver de vídeo.
@@ -49,15 +51,22 @@ Estas são as opções que o ArkhamSmooth define no lugar do launcher. Mude-as e
 - Lê os arquivos do jogo para a RAM com antecedência.
 - Limita o fps com precisão e iguala o intervalo entre os quadros.
 - Acelera os avisos entre as threads do jogo.
+- Carrega o mapa em fatias menores por quadro, para a carga não ocupar um quadro inteiro.
+- Divide entre várias threads a busca que o jogo faz ao limpar a memória.
+- Com o PhysX ligado, encurta as travadas ao entrar em uma área nova.
 - Evita as pausas causadas por controles desconectados e pela procura repetida de arquivos que não existem.
 
-Nenhum arquivo do jogo é alterado no disco. Ele não elimina todos os engasgos: ao atravessar o mapa no PC de teste (versão 1.6.11, 4K, MSAA 4x), o fps ficou em 199 com limite de 200, mas restaram saltos curtos, de 8 a 15 ms, cerca de 60 por minuto. Muitos vêm da limpeza de memória do próprio jogo.
+Ele muda o jogo só na memória, nunca os arquivos no disco. Se um trecho do código do jogo não for o esperado, aquela mudança fica desligada.
+
+Ele não elimina todos os engasgos. No PC de teste (4K, MSAA 4x, PhysX desligado, `OwnCores=1`), um minuto inteiro atravessando o mapa teve média de 199,9 fps com limite de 200, com 11 saltos curtos, contra cerca de 60 nas versões anteriores. Cargas grandes do mapa ainda podem travar por 20 a 85 ms, e o PhysX baixa o fps em cenas pesadas.
 
 ## Se algo der errado
 
 - **Um objeto pisca:** `AsyncPipelines=0`
 - **O jogo congela:** `FpsCap=120`. Se ainda congelar, `FastEvents=0`
-- **Fps baixo ou irregular:** confira se nenhum outro limitador está ligado
+- **Áreas aparecem atrasadas:** `LoadSliceUs=0`
+- **O jogo fecha sozinho:** tente `GcThreads=0`, depois `PhysXFix=0` e `LoadSliceUs=0`
+- **Fps baixo ou irregular:** confira se nenhum outro limitador está ligado e tente desligar o PhysX no launcher
 - **Preparar os shaders de novo:** apague `ArkhamSmooth\precompile.txt`
 
 O `ArkhamSmooth.log` lista os engasgos e o que acontecia em cada um. Ele contém caminhos de pastas, que podem incluir o seu nome de usuário do Windows, então confira antes de compartilhar.
@@ -66,7 +75,7 @@ O `ArkhamSmooth.log` lista os engasgos e o que acontecia em cada um. Ele contém
 
 ## Compilar
 
-`src/build.sh` gera a `dinput8.dll` e o preparador de shaders com o mingw-w64 (i686). `d3d11.dll` e `dxgi.dll` são o DXVK 3.2.1 com [este patch](third-party/dxvk/dxvk-3.2.1-async.patch), compilado em 32 bits conforme as instruções do próprio DXVK. O `src/test-gcmark.cpp` precisa de uma captura do código do jogo, que não está incluída.
+`src/build.sh` gera a `dinput8.dll` e o preparador de shaders com o mingw-w64 (i686). `d3d11.dll` e `dxgi.dll` são o DXVK 3.2.1 com [este patch](third-party/dxvk/dxvk-3.2.1-async.patch), compilado em 32 bits conforme as instruções do próprio DXVK. O `test-gcmark.cpp` precisa de uma captura do código do jogo e o `test-physxids.cpp`, de uma cópia do PhysX, e nenhum dos dois está incluído.
 
 ## Créditos e aviso legal
 

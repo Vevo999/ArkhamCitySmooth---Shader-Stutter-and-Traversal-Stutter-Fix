@@ -4,7 +4,9 @@
 namespace {
 struct Range { DWORD begin, end; };      // offsets from the base of BatmanAC.exe
 const Range kRanges[] = {
+    {0x022000, 0x030000},                // loading in the background, a slice per frame
     {0x055000, 0x056000},                // references that a class adds with code of its own
+    {0x088000, 0x092000},                // objects: loading, creating and destroying
     {0x0a3000, 0x0a5000},
     {0x0a5000, 0x0b2000},                // garbage collection and its worker threads
     {0x169000, 0x18d000},                // script calls and object ticks

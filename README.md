@@ -6,12 +6,14 @@
 
 A DLL that reduces stutter in Batman: Arkham City GOTY on PC, made for the game's DirectX 11 mode.
 
-### [⬇ Download ArkhamSmooth.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/raw/main/download/ArkhamSmooth.zip)
+## Download
 
-Version 1.6.15, 9 MB
+### [⬇ Windows: ArkhamSmooth-Windows.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/raw/main/download/ArkhamSmooth-Windows.zip)
+
+Version 1.6.21, 9 MB. To update, extract it over the old version, `ArkhamSmooth.ini` included.
 
 > [!WARNING]
-> **Do not use any other fps limiter.** Turn off limits in RivaTuner (RTSS), the NVIDIA or AMD panel and any other tool. ArkhamSmooth has its own limiter, and two of them fight each other: with RivaTuner active alongside it, the average fell from 199 fps to 165, and then to about 100.
+> **Do not use any other fps limiter.** Turn off limits in RivaTuner (RTSS), the NVIDIA or AMD panel and any other tool. ArkhamSmooth has its own limiter, and two limiters get in each other's way: in a test with both on, fps stayed at 165, RivaTuner's limit, instead of 200.
 
 > [!IMPORTANT]
 > **Wait for the shaders the first time.** A window prepares all of the game's shaders before the game opens. Let it finish, and the game opens by itself. It took 6 minutes on a Ryzen 7 9800X3D with an RTX 5090, and other PCs will vary. It runs again after a video driver update.
@@ -49,15 +51,22 @@ These are the settings that ArkhamSmooth decides instead of the launcher. Change
 - Reads the game files into RAM ahead of time.
 - Limits fps precisely and evens out the time between frames.
 - Speeds up the signals between the game's threads.
+- Loads the map in smaller slices per frame, so loading does not take up a whole frame.
+- Runs the search of the game's memory cleaning on several threads.
+- With PhysX on, shortens the stalls on entering a new area.
 - Skips the pauses caused by disconnected gamepads and by repeated searches for missing files.
 
-It changes nothing in the game's files on disk. It does not remove every stutter: in crossings of the map on the test PC (version 1.6.11, 4K, MSAA 4x), fps held at 199 with a limit of 200, but short jumps of 8 to 15 ms remained, about 60 a minute. Many of them come from the game's own memory cleaning.
+It changes the game only in memory, never its files on disk. If a part of the game's code is not what it expects, that change stays off.
+
+It does not remove every stutter. On the test PC (4K, MSAA 4x, PhysX off, `OwnCores=1`), a full minute of crossing the map averaged 199.9 fps with a limit of 200, with 11 short jumps, against about 60 in earlier versions. Large map loads can still stall for 20 to 85 ms, and PhysX lowers the fps in heavy scenes.
 
 ## If something goes wrong
 
 - **An object flickers:** `AsyncPipelines=0`
 - **The game freezes:** `FpsCap=120`. If it still freezes, `FastEvents=0`
-- **Low or uneven fps:** check that no other fps limiter is on
+- **Areas appear late:** `LoadSliceUs=0`
+- **The game crashes:** try `GcThreads=0`, then `PhysXFix=0` and `LoadSliceUs=0`
+- **Low or uneven fps:** check that no other fps limiter is on, and try turning PhysX off in the launcher
 - **Prepare the shaders again:** delete `ArkhamSmooth\precompile.txt`
 
 `ArkhamSmooth.log` lists the stutters and what was happening in each one. It contains folder paths, which can include your Windows user name, so check it before sharing. The log and the shader window are in Portuguese.
@@ -66,7 +75,7 @@ It changes nothing in the game's files on disk. It does not remove every stutter
 
 ## Build
 
-`src/build.sh` builds `dinput8.dll` and the shader preparer with mingw-w64 (i686). `d3d11.dll` and `dxgi.dll` are DXVK 3.2.1 with [this patch](third-party/dxvk/dxvk-3.2.1-async.patch), built for 32-bit as DXVK's own instructions describe. `src/test-gcmark.cpp` needs a capture of the game's code, which is not included.
+`src/build.sh` builds `dinput8.dll` and the shader preparer with mingw-w64 (i686). `d3d11.dll` and `dxgi.dll` are DXVK 3.2.1 with [this patch](third-party/dxvk/dxvk-3.2.1-async.patch), built for 32-bit as DXVK's own instructions describe. `test-gcmark.cpp` needs a capture of the game's code and `test-physxids.cpp` needs a copy of PhysX, and neither is included.
 
 ## Credits and legal
 

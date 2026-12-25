@@ -47,6 +47,9 @@ OwnCores=1
 ; Muda um endereco do jogo na memoria, nunca o arquivo. Nesta versao a busca do jogo
 ; roda depois e confere o resultado; se nao for igual, a nova se desliga. 0 = desliga
 GcThreads=4
+; Tempo maximo por quadro para o jogo carregar o mapa, em microssegundos. O jogo usa 6000,
+; pensado para 60 fps, e a 200 isso ocupa o quadro inteiro. Muda so a memoria. 0 = desliga
+LoadSliceUs=2000
 ; Grava ArkhamSmooth.log com os engasgos e a causa provavel de cada um
 Log=1
 

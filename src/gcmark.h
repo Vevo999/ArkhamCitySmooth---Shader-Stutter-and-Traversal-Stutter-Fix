@@ -15,6 +15,7 @@ struct GcMarkGame {
     const char* const* keepEnd;
     GameArray* objects;                  // every object
     const int* firstObject;              // the ones before this index are never freed
+    const void* plainCode;               // a class function that does nothing without kGcLinked (a3950)
 };
 
 struct GcMarkStats {
@@ -23,6 +24,7 @@ struct GcMarkStats {
     bool gaveUp;                         // met something unknown: the game's walk has to run as well
 };
 
+const DWORD kGcLinked = 0x40000000;      // the object has a linker, which plainCode looks up
 const DWORD kGcUnused = 0x80000;         // set on every object before the walk, cleared on those found
 
 bool GcMarkStart(int threads);           // helper threads, besides the game's own

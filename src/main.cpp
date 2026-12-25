@@ -15,6 +15,8 @@
 #include "precompile.h"
 #include "sampler.h"
 #include "limiter.h"
+#include "physxids.h"
+#include "loadslice.h"
 #include "gcthreads.h"
 #include "threads.h"
 #include "codestudy.h"
@@ -386,6 +388,9 @@ static BOOL WINAPI Hook_PeekMessageW(MSG* m, HWND w, UINT lo, UINT hi, UINT remo
     void* const* stack = (void* const*)__builtin_frame_address(0) + 1;   // where the return address is
     const QueueLook look = LimiterLook(stack[0], stack);
     if (LimiterFrame(look)) {
+        // The main thread loads PhysX, so here that is finished.
+        if (g_cfg.physxFix) PhysXIdsPoll();
+        LoadSliceFrame();
         // Waiting first lets this frame see the input that arrives meanwhile.
         LimiterWait();
     } else if (LimiterSkip(look)) {
@@ -478,7 +483,7 @@ static void Start(HMODULE self) {
     }
     g_cfg = ParseConfig(text);
     StatsInit(g_dir + L"ArkhamSmooth.log", GetCurrentThreadId(), g_cfg.log);
-    LogLine("ArkhamSmooth 1.6.15 DX11=%d FpsCap=%u FastEvents=%d VSync=%d GcThreads=%u Prefetch=%d MemoryCache=%dMB", g_cfg.dx11, g_cfg.fpsCap, g_cfg.fastEvents, g_cfg.vsync, g_cfg.gcThreads, g_cfg.prefetch, g_cfg.memoryCache ? g_cfg.memoryCacheMB : 0);
+    LogLine("ArkhamSmooth 1.6.21 DX11=%d FpsCap=%u FastEvents=%d VSync=%d GcThreads=%u PhysXFix=%d LoadSliceUs=%u Prefetch=%d MemoryCache=%dMB", g_cfg.dx11, g_cfg.fpsCap, g_cfg.fastEvents, g_cfg.vsync, g_cfg.gcThreads, g_cfg.physxFix, g_cfg.loadSliceUs, g_cfg.prefetch, g_cfg.memoryCache ? g_cfg.memoryCacheMB : 0);
 
     const char k32[] = "KERNEL32.dll";
     PatchImport(k32, "CreateFileW", 0, (void*)&Hook_CreateFileW);
@@ -522,6 +527,7 @@ static void Start(HMODULE self) {
     LimiterInit(g_cfg.fpsCap, g_cfg.vrrMargin);
     PatchImport("USER32.dll", "PeekMessageW", 0, (void*)&Hook_PeekMessageW);
     DisableTimerThrottling();
+    LoadSliceInit(g_cfg.loadSliceUs);
     if (g_cfg.affinityFix) PreferCacheGroup(g_cfg.ownCores);
     if (g_cfg.gcThreads > 1) {
         GcThreadsInit(g_cfg.gcThreads);

@@ -4,6 +4,8 @@
 #include "memcache.h"
 #include "sampler.h"
 #include "limiter.h"
+#include "physxids.h"
+#include "loadslice.h"
 #include "gcthreads.h"
 #include "config.h"
 #include <cstdarg>
@@ -56,6 +58,8 @@ void Report(const char* label, const LONG* h, LONG hitches) {
     FastEventReport();
     LimiterReport();
     if (g_cfg.gcThreads > 1) GcThreadsReport();
+    PhysXIdsReport();
+    LoadSliceReport();
 }
 }
 

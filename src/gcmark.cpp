@@ -20,6 +20,7 @@ volatile LONG g_waiting;                 // threads that look for work
 HANDLE g_wake[kMaxThreads];
 int g_threads;
 const char *g_keepBegin, *g_keepEnd;
+const BYTE* g_plainCode;
 GcMarkStats* g_stats;
 volatile bool g_gaveUp;
 
@@ -47,9 +48,11 @@ void Put(Chunk*& list, Chunk* c) {
     Unlock();
 }
 
-// Most classes add nothing of their own: their function only returns (ret 4).
+// Most classes add nothing of their own: their function only returns (ret 4), or it is
+// the common one, which returns at once unless the object is linked.
 bool HasOwnCode(const char* object) {
     const BYTE* f = (*(const BYTE* const* const*)object)[0x108 / 4];
+    if (f == g_plainCode) return (*(const volatile DWORD*)(object + 8) & kGcLinked) != 0;
     return f[0] != 0xC2 || f[1] != 4 || f[2] != 0;
 }
 
@@ -243,6 +246,7 @@ void GcMarkWalk(const GcMarkGame& game, GameArray* found, GcMarkStats* stats) {
     g_stats = stats;
     g_gaveUp = false;
     g_keepBegin = *game.keepBegin; g_keepEnd = *game.keepEnd;
+    g_plainCode = (const BYTE*)game.plainCode;
     Walker w; w.main = true;
     for (int i = 0; i < found->count; i++) if (found->data[i]) w.Push(w.work, g_work, (char*)found->data[i]);
     Lock();

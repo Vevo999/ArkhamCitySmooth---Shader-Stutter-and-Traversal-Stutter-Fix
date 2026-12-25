@@ -15,10 +15,12 @@ extern "C" void* __cdecl s_realloc(void*p,U n,int){return realloc(p,n);}
 static volatile LONG adds;
 extern "C" int __thiscall s_add(GameArray*a,void**p){if(a->count+1>a->capacity){a->capacity=a->count*2+16;a->data=(void**)realloc(a->data,a->capacity*4);}a->data[a->count]=*p;return a->count++;}
 static void jmp(U at,void*to){IM[at]=(char)0xE9;*(int*)(IM+at+1)=(int)to-(int)(IM+at+5);}
-static GameArray objs;static int first;static void*vt0[80],*vt1[80];
+static GameArray objs;static int first;static void*vt0[80],*vt1[80],*vt2[80];
 extern "C" void __thiscall own(char*o,GameArray*a){ // like a class with references of its own
   static DWORD mainId=0;if(!mainId)mainId=GetCurrentThreadId();if(mainId!=GetCurrentThreadId()){printf("WRONG THREAD\n");ExitProcess(8);}
   char*t=*(char**)(o+0x3c);if(t&&(*(U*)(t+8)&kGcUnused)){*(U*)(t+8)&=~kGcUnused;void*q=t;s_add(a,&q);}}
+// the lookup inside the common function (a3950), for linked objects
+extern "C" void* __thiscall s_linker(void*,char*o){return *(char**)(o+0x3c);}
 struct Cls{char pad[0x19c];GameArray tok;};
 static std::vector<Cls*> cls;static std::vector<int> kindOf;
 static U T(U ret,U kind,U off){return ret|kind<<8|off<<16;}
@@ -30,10 +32,10 @@ static void setarr(char*at,int n,void*d){*(void**)at=d;((int*)at)[1]=n;((int*)at
 int main(int ac,char**av){
   FILE*f=fopen("trechos.bin","rb");U h[3];IM=(char*)VirtualAlloc(0,0x1300000,MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE);
   while(fread(h,4,3,f)==3){U n=(h[2]-h[1]+4095)&~4095u;fread(IM+h[1],1,n,f);}
-  for(auto&r:{std::pair<U,U>{0xa53b0,0xa5c62},{0xab480,0xab5a0}})for(U i=r.first;i<r.second-3;i++){U&v=*(U*)(IM+i);if(i!=0xa5620&&((v>=0x15b0000&&v<0x1700000)||(v>=0x1140000&&v<0x1300000&&IM[i-1]==0x68)||v==0x158fbf0)){v+=(U)IM-0x400000;i+=3;}}
-  jmp(0x76b10,(void*)s_assert);jmp(0x2cf0,(void*)s_grow);jmp(0x1fbe0,(void*)s_realloc);jmp(0x2d1050,(void*)s_add);IM[0x833820]=(char)0xC3;
+  for(auto&r:{std::pair<U,U>{0xa53b0,0xa5c62},{0xab480,0xab5a0},{0xa3950,0xa399d}})for(U i=r.first;i<r.second-3;i++){U&v=*(U*)(IM+i);if(i!=0xa5620&&((v>=0x15b0000&&v<0x1700000)||(v>=0x1140000&&v<0x1300000&&IM[i-1]==0x68)||v==0x158fbf0)){v+=(U)IM-0x400000;i+=3;}}
+  jmp(0x76b10,(void*)s_assert);jmp(0x2cf0,(void*)s_grow);jmp(0x1fbe0,(void*)s_realloc);jmp(0x2d1050,(void*)s_add);jmp(0x90780,(void*)s_linker);IM[0x833820]=(char)0xC3;
   static const BYTE ret4[]={0xC2,4,0};DWORD op;void*r4=VirtualAlloc(0,4096,MEM_COMMIT,PAGE_EXECUTE_READWRITE);memcpy(r4,ret4,3);(void)op;
-  for(auto&v:vt0)v=r4;for(auto&v:vt1)v=(void*)own;
+  for(auto&v:vt0)v=r4;for(auto&v:vt1)v=(void*)own;for(auto&v:vt2)v=IM+0xa3950;
   int N=ac>1?atoi(av[1]):60000,rounds=ac>2?atoi(av[2]):10,threads=ac>3?atoi(av[3]):3;
   addcls({T(0,1,0x10),T(0,1,0x14),T(0,6,0)});
   addcls({T(0,1,0x10),T(0,3,0x40),T(0,2,0x18),T(0,6,0)});
@@ -50,12 +52,12 @@ int main(int ac,char**av){
   char*snapH=(char*)VirtualAlloc(0,(size_t)N*SZ,MEM_RESERVE|MEM_COMMIT,4),*snapA=(char*)VirtualAlloc(0,A,MEM_RESERVE|MEM_COMMIT,4),*resH=(char*)VirtualAlloc(0,(size_t)N*SZ,MEM_RESERVE|MEM_COMMIT,4),*resA=(char*)VirtualAlloc(0,A,MEM_RESERVE|MEM_COMMIT,4);
   if(!heap||!arrs||!snapH||!snapA||!resH||!resA){printf("no memory\n");return 1;}
   objs.data=(void**)malloc(N*4);objs.count=objs.capacity=N;*(GameArray*)(IM+0x1243ce0)=objs;
-  GcMarkGame g={(const char**)(IM+0x1243ca4),(const char**)(IM+0x1243ca8),&objs,&first};
+  GcMarkGame g={(const char**)(IM+0x1243ca4),(const char**)(IM+0x1243ca8),&objs,&first,IM+0xa3950};
   GcMarkStart(threads);LARGE_INTEGER q0,q1,q2,fr;QueryPerformanceFrequency(&fr);double ta=0,tb=0,tl=0;std::vector<double> ot;int bad=0;long long reached=0,help=0,virt=0;
   for(int R=0;R<rounds;R++){seed=12345+R*777;arrsUsed=0;memset(heap,0,(size_t)N*SZ);memset(arrs,0,A);first=N/50;
     *(char**)g.keepBegin=heap;*(char**)g.keepEnd=heap+(size_t)first*SZ;std::vector<int> pos(N);for(int i=0;i<N;i++)pos[i]=i;
     int reach=R%3==0?N:R%3==1?N/3:2000;
-    for(int i=0;i<N;i++){char*o=heap+(size_t)i*SZ;objs.data[i]=o;int k=rnd(K);*(void**)o=rnd(100)<(R%2?3u:0u)?(void*)vt1:(void*)vt0;*(Cls**)(o+0x24)=cls[k];*(U*)(o+8)=0x40|(i>=first?kGcUnused:0)|(rnd(50)==0?0x8000000:0);
+    for(int i=0;i<N;i++){char*o=heap+(size_t)i*SZ;objs.data[i]=o;int k=rnd(K);*(void**)o=rnd(100)<(R%2?3u:0u)?(void*)vt1:rnd(10)?(void*)vt2:(void*)vt0;*(Cls**)(o+0x24)=cls[k];*(U*)(o+8)=0x40|(i>=first?kGcUnused:0)|(rnd(50)==0?0x8000000:0)|(rnd(30)==0?kGcLinked:0);
       auto p=[&]{return pick(reach);};*(char**)(o+0x10)=p();*(char**)(o+0x14)=k?0:p();*(char**)(o+0x18)=p();*(char**)(o+0x1c)=p();*(char**)(o+0x20)=p();*(char**)(o+0x3c)=p();*(char**)(o+0x60)=p();*(LONGLONG*)(o+0x64)=0x1122334455667788LL;
       if(k==1){int n=rnd(12);char**a=(char**)arr(n*4);for(int j=0;j<n;j++)a[j]=p();setarr(o+0x40,n,a);}
       if(k==2||k==3){int n=rnd(6);char*a=(char*)arr(n*20);for(int j=0;j<n;j++){*(char**)(a+j*20)=p();int m=rnd(5);char**b=(char**)arr(m*8);for(int l=0;l<m*(k==3?2:1);l++)b[l]=p();setarr(a+j*20+4,m,b);}setarr(o+0x40,n,a);}

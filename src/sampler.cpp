@@ -188,7 +188,7 @@ void ReportUse(const char* title, const std::map<DWORD, LONG>& m, LONG samples) 
 
 void Print(const Sample& s) {
     char line[1000];
-    int most = s.frame == kStuckFrame ? 40 : 12, room = s.frame == kStuckFrame ? 900 : 600;
+    int most = s.frame == kStuckFrame ? 40 : 24, room = 900;
     const Module* m = Find(s.eip);
     int n = snprintf(line, sizeof(line), "   %5.1fms %-11s %s+%lx", s.ms, g_threads[s.thread].name, m ? m->name : "?", m ? s.eip - m->base : s.eip);
     int shown = 0;

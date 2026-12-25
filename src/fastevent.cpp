@@ -7,10 +7,10 @@ namespace {
 // signal that arrives without going through these hooks is still seen, because
 // the waiting thread always ends up in a real wait after the short spin.
 enum : LONG { ASLEEP = -1, CLEAR = 0, SIGNALED = 1 };
-struct alignas(64) Slot { HANDLE volatile h; volatile LONG state; DWORD owner; volatile LONG skipped, woken; };
+struct alignas(64) Slot { HANDLE volatile h; HANDLE was; volatile LONG state; DWORD owner; volatile LONG skipped, woken; };
 
 // Slots are never reused, so a thread that looked one up can always finish.
-const int kSlots = 16;
+const int kSlots = 64;
 Slot g_slot[kSlots];
 volatile LONG g_used;
 SRWLOCK g_adopt = SRWLOCK_INIT;
@@ -18,6 +18,10 @@ SRWLOCK g_adopt = SRWLOCK_INIT;
 struct Candidate { HANDLE h; DWORD owner; LONG count; DWORD since; };
 Candidate g_cand[64];
 const LONG kAdoptWaits = 2000;       // waits within one second
+// Leaving the game's window or changing its options gives it a new render thread, which
+// waits on the same event. That one is known already. In a heavy scene the thread hardly
+// ever waits, so the usual number would never be reached and every signal would stay slow.
+const LONG kAdoptAgainWaits = 20;
 LONGLONG g_spin;
 volatile LONG g_mainSignals;         // written by the main thread only
 
@@ -27,6 +31,12 @@ QueryEventFn g_query;
 Slot* Find(HANDLE h) {
     for (LONG i = 0, n = g_used; i < n; i++) if (g_slot[i].h == h) return &g_slot[i];
     return nullptr;
+}
+
+// The event was in use before, by a render thread that has been replaced.
+bool Inherited(HANDLE h, DWORD tid) {
+    for (LONG i = g_used; i-- > 0;) if (g_slot[i].was == h) return g_slot[i].owner != tid;
+    return false;
 }
 
 // Returns the event to plain Windows behaviour, keeping a pending signal.
@@ -42,13 +52,13 @@ void Consider(HANDLE h, DWORD tid) {
     Candidate& c = g_cand[((ULONG_PTR)h >> 2) % 64];
     DWORD now = GetTickCount();
     if (c.h != h || c.owner != tid || now - c.since > 1000) { c.h = h; c.owner = tid; c.count = 0; c.since = now; }
-    if (++c.count >= kAdoptWaits && !Find(h)) {
+    if (++c.count >= (Inherited(h, tid) ? kAdoptAgainWaits : kAdoptWaits) && !Find(h)) {
         c.count = 0;
         struct { int type; LONG state; } info = {0, 0};
         // Only auto-reset events: type 1, SynchronizationEvent.
         if (g_query && g_query(h, 0, &info, sizeof(info), nullptr) == 0 && info.type == 1) {
             Slot& s = g_slot[g_used];
-            s.state = CLEAR; s.owner = tid;
+            s.state = CLEAR; s.owner = tid; s.was = h;
             InterlockedExchangePointer((void* volatile*)&s.h, h);
             InterlockedIncrement(&g_used);
             LogLine("sinal rapido ativado: evento 0x%lx, thread %lu", (unsigned long)(ULONG_PTR)h, tid);
@@ -87,8 +97,10 @@ DWORD WINAPI Fast_WaitForSingleObject(HANDLE h, DWORD ms) {
     Slot* s = h ? Find(h) : nullptr;
     DWORD tid = GetCurrentThreadId();
     if (!s) {
-        if (h && ms) { DWORD e = GetLastError(); Consider(h, tid); SetLastError(e); }
-        return WaitForSingleObject(h, ms);
+        if (h && ms) { DWORD e = GetLastError(); Consider(h, tid); SetLastError(e); s = Find(h); }
+        // From the moment it is adopted, a signal only reaches Windows when the state says
+        // that this thread sleeps. A plain wait here would miss it and never end.
+        if (!s) return WaitForSingleObject(h, ms);
     }
     if (s->owner != tid) { Retire(h); return WaitForSingleObject(h, ms); }
 

@@ -6,8 +6,8 @@ struct Override { std::string section, key, value; };
 
 struct Config {
     bool dx11 = true, prefetch = true, memoryCache = true, gamepadFix = true;
-    bool affinityFix = true, log = true, precompile = true, asyncPipelines = true, fastEvents = true, vsync = false, evenFrames = true, directMouse = true, codeStudy = false, ownCores = true;
-    unsigned prefetchMaxMB = 16000, memoryCacheMB = 128, fpsCap = 200, vrrMargin = 5, gcThreads = 4;
+    bool affinityFix = true, log = true, precompile = true, asyncPipelines = true, fastEvents = true, vsync = false, evenFrames = true, directMouse = true, codeStudy = false, ownCores = true, physxFix = true;
+    unsigned prefetchMaxMB = 16000, memoryCacheMB = 128, fpsCap = 200, vrrMargin = 5, gcThreads = 4, loadSliceUs = 2000;
     std::vector<Override> overrides, inputOverrides;   // for the engine and the input ini
 };
 

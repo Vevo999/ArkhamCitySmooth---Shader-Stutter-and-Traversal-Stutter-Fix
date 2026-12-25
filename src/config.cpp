@@ -71,6 +71,8 @@ Config ParseConfig(const std::string& text) {
         else if (IEquals(k, "DirectMouse")) c.directMouse = n != 0;
         else if (IEquals(k, "OwnCores")) c.ownCores = n != 0;
         else if (IEquals(k, "GcThreads")) c.gcThreads = n > 0 ? n : 0;
+        else if (IEquals(k, "LoadSliceUs")) c.loadSliceUs = n ? (n < 500 ? 500 : n) : 0;
+        else if (IEquals(k, "PhysXFix")) c.physxFix = n != 0;
         else if (IEquals(k, "CodeStudy")) c.codeStudy = n != 0;
         else if (IEquals(k, "VSync")) c.vsync = n != 0;
         else if (IEquals(k, "FastEvents")) c.fastEvents = n != 0;
