@@ -40,12 +40,54 @@ static std::string DriverVersions() {
     return r;
 }
 
+bool OnWine() {
+    static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    return wine;
+}
+
+// Wine and Proton report a fixed driver version in the registry, so on Linux the
+// video driver is asked. Each build of a driver has its own cache identifier.
+static std::string LinuxDrivers() {
+    typedef int(WINAPI * CreateFn)(const void*, const void*, void**);
+    typedef int(WINAPI * ListFn)(void*, UINT32*, void**);
+    typedef void(WINAPI * PropertiesFn)(void*, void*);
+    typedef void(WINAPI * DestroyFn)(void*, const void*);
+    struct { int type; const void* next; UINT32 flags; const void* app; UINT32 layers; const void* const* layerNames; UINT32 extensions; const void* const* extensionNames; }
+        info = {1 /* VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO */, nullptr, 0, nullptr, 0, nullptr, 0, nullptr};
+    std::set<std::string> found;
+    HMODULE m = LoadLibraryW(L"vulkan-1.dll");
+    if (!m) return "vk?";
+    auto create = (CreateFn)(void*)GetProcAddress(m, "vkCreateInstance");
+    auto list = (ListFn)(void*)GetProcAddress(m, "vkEnumeratePhysicalDevices");
+    auto properties = (PropertiesFn)(void*)GetProcAddress(m, "vkGetPhysicalDeviceProperties");
+    auto destroy = (DestroyFn)(void*)GetProcAddress(m, "vkDestroyInstance");
+    void* instance = nullptr;
+    if (create && list && properties && destroy && create(&info, nullptr, &instance) == 0) {
+        void* gpu[16];
+        UINT32 n = 16;
+        if (list(instance, &n, gpu) >= 0) {
+            for (UINT32 i = 0; i < n; i++) {
+                alignas(8) BYTE p[4096] = {};           // VkPhysicalDeviceProperties, 824 bytes
+                properties(gpu[i], p);
+                char id[33];
+                for (int k = 0; k < 16; k++) snprintf(id + 2 * k, 3, "%02x", p[276 + k]);   // pipelineCacheUUID
+                found.insert(id);
+            }
+        }
+        destroy(instance, nullptr);
+    }
+    FreeLibrary(m);
+    std::string r = "vk";
+    for (auto& s : found) r += "," + s;
+    return r;
+}
+
 // The DXVK version is not part of the key: a new one discards its cache file,
 // which CurrentPrecompileState notices by the size.
 std::string PrecompileKey(const std::wstring& dir) {
     std::wstring cooked = dir + L"..\\..\\BmGame\\CookedPCConsole\\";
     return "2|" + FileStamp(cooked + L"RefShaderCache-PC-D3D-SM5.upk") + "|" + FileStamp(cooked + L"GlobalShaderCache-PC-D3D-SM5.bin")
-         + "|" + DriverVersions();
+         + "|" + (OnWine() ? LinuxDrivers() : DriverVersions());
 }
 
 static std::wstring StatePath(const std::wstring& dir) { return dir + kHelperDir + L"precompile.txt"; }

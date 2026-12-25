@@ -12,13 +12,17 @@ A DLL that reduces stutter in Batman: Arkham City GOTY on PC, made for the game'
 
 Version 1.6.21, 9 MB. To update, extract it over the old version, `ArkhamSmooth.ini` included.
 
+### [⬇ Linux and Steam Deck: ArkhamSmooth-Linux.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/raw/main/download/ArkhamSmooth-Linux.zip)
+
+Version 1.6.21, 6 MB. **Not yet tested with the real game on Linux**: see [Linux and Steam Deck](#linux-and-steam-deck).
+
 > [!WARNING]
 > **Do not use any other fps limiter.** Turn off limits in RivaTuner (RTSS), the NVIDIA or AMD panel and any other tool. ArkhamSmooth has its own limiter, and two limiters get in each other's way: in a test with both on, fps stayed at 165, RivaTuner's limit, instead of 200.
 
 > [!IMPORTANT]
 > **Wait for the shaders the first time.** A window prepares all of the game's shaders before the game opens. Let it finish, and the game opens by itself. It took 6 minutes on a Ryzen 7 9800X3D with an RTX 5090, and other PCs will vary. It runs again after a video driver update.
 
-## Install
+## Install on Windows
 
 1. Close the game. In Steam, right-click it and choose **Manage > Browse local files**.
 2. Open `Binaries\Win32`. If `dinput8.dll`, `d3d11.dll`, `dxgi.dll` or `d3d9.dll` are already there, save a copy of them first.
@@ -28,6 +32,28 @@ Version 1.6.21, 9 MB. To update, extract it over the old version, `ArkhamSmooth.
 6. Open the game and wait for the shaders.
 
 You need 64-bit Windows and a video driver that [DXVK supports](https://github.com/doitsujin/dxvk/wiki/Driver-support). Tested only on the Steam version, on one PC (Ryzen 7 9800X3D, RTX 5090).
+
+## Linux and Steam Deck
+
+> [!CAUTION]
+> **Nobody has run this package with the real game on Linux yet.** In GE-Proton 11-19, with a small test program in place of the game, the DLL loaded, all 79,660 of the game's shader items were prepared without a rejection, and the limiter held 200 fps. That test used a software renderer, not a video card. The changes to the game's own code (map loading, memory cleaning, PhysX) could not be tested there. Reports are welcome in [Issues](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/issues).
+
+1. Close the game. On the Steam Deck, switch to Desktop Mode.
+2. In Steam, right-click the game and choose **Properties > Compatibility**, then **Proton 11** or **GE-Proton 11**.
+3. In **General > Launch Options**, paste:
+   ```
+   WINEDLLOVERRIDES="dinput8,dxgi,d3d11=n,b" %command%
+   ```
+4. Choose **Manage > Browse local files** and open `Binaries/Win32`. If `dinput8.dll`, `d3d11.dll` or `dxgi.dll` are already there, save a copy of them first.
+5. Extract everything in the Linux zip into `Binaries/Win32`.
+6. Keep **DirectX 11 on** in the launcher.
+7. Turn off every other fps limiter, the Steam Deck's frame limit and MangoHud's included.
+8. Open the game and wait for the shaders.
+
+- **Video driver:** DXVK 3 asks for Mesa 25.0 or newer on AMD, 25.1 on Intel, and 575.51.02 on NVIDIA ([DXVK's list](https://github.com/doitsujin/dxvk/wiki/Driver-support)).
+- **Steam Deck screen:** set `VrrMargin=0` and `FpsCap=60` (90 on the OLED model) in `ArkhamSmooth.ini`.
+- **The game does not open:** delete `d3d11.dll` and `dxgi.dll`. The game then uses Proton's own, without the shader preparation.
+- **Uninstall:** as on Windows, and remove the launch option.
 
 ## Works with the Advanced Launcher
 

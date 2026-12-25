@@ -14,6 +14,7 @@ struct PrecompileState {
 
 const wchar_t kHelperDir[] = L"ArkhamSmooth\\";
 
+bool OnWine();   // Linux, through Wine or Proton
 std::string PrecompileKey(const std::wstring& gameDir);
 PrecompileState LoadPrecompileState(const std::wstring& gameDir);
 void SavePrecompileState(const std::wstring& gameDir, const PrecompileState& s);

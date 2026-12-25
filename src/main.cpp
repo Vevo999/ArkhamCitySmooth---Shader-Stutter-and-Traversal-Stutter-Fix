@@ -485,6 +485,8 @@ static void Start(HMODULE self) {
     StatsInit(g_dir + L"ArkhamSmooth.log", GetCurrentThreadId(), g_cfg.log);
     LogLine("ArkhamSmooth 1.6.21 DX11=%d FpsCap=%u FastEvents=%d VSync=%d GcThreads=%u PhysXFix=%d LoadSliceUs=%u Prefetch=%d MemoryCache=%dMB", g_cfg.dx11, g_cfg.fpsCap, g_cfg.fastEvents, g_cfg.vsync, g_cfg.gcThreads, g_cfg.physxFix, g_cfg.loadSliceUs, g_cfg.prefetch, g_cfg.memoryCache ? g_cfg.memoryCacheMB : 0);
 
+    if (OnWine()) LogLine("sistema: Wine ou Proton");
+
     const char k32[] = "KERNEL32.dll";
     PatchImport(k32, "CreateFileW", 0, (void*)&Hook_CreateFileW);
     PatchImport(k32, "GetFileAttributesW", 0, (void*)&Hook_GetFileAttributesW);
@@ -533,7 +535,9 @@ static void Start(HMODULE self) {
         GcThreadsInit(g_cfg.gcThreads);
         PatchImport(k32, "InterlockedIncrement", 0, (void*)&Gc_InterlockedIncrement);
     }
-    if (g_cfg.log) SamplerStart(GetCurrentThreadId(), g_cfg.codeStudy);
+    // Under Wine, stopping a thread to look at it costs several calls to another process,
+    // and at 60 fps the sampler would do that in every frame.
+    if (g_cfg.log && !OnWine()) SamplerStart(GetCurrentThreadId(), g_cfg.codeStudy);
     g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_worker = CreateThread(nullptr, 256 << 10, WorkerThread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (g_cfg.prefetch) g_prefetch = CreateThread(nullptr, 256 << 10, PrefetchThread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
