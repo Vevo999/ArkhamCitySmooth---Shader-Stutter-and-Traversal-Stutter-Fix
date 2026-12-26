@@ -26,7 +26,7 @@ GamepadFix=1
 ; Impede o jogo de se prender a poucos nucleos do processador e, em processadores com dois
 ; grupos de nucleos, prefere o grupo com mais cache
 AffinityFix=1
-; Limite maximo de fps, com ritmo preciso. Vale o do launcher se for menor. O jogo
+; Limite maximo de fps, com ritmo preciso. O limite do launcher e ignorado. O jogo
 ; congelou em uma partida a uns 200 fps, sem causa provada: se voltar a congelar, use 120.
 ; 0 = deixa o limitador do proprio jogo. O limite e fixo e nao muda sozinho
 FpsCap=200

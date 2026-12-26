@@ -10,11 +10,11 @@ Uma DLL que reduz os engasgos do Batman: Arkham City GOTY no PC, feita para o mo
 
 ### [⬇ Windows: ArkhamSmooth-Windows.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/raw/main/download/ArkhamSmooth-Windows.zip)
 
-Versão 1.6.24, 9 MB. Para atualizar, extraia por cima da versão antiga, inclusive o `ArkhamSmooth.ini`.
+Versão 1.6.25, 9 MB. Para atualizar, extraia por cima da versão antiga, inclusive o `ArkhamSmooth.ini`.
 
 ### [⬇ Linux e Steam Deck: ArkhamSmooth-Linux.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/raw/main/download/ArkhamSmooth-Linux.zip)
 
-Versão 1.6.24, 6 MB. **Ainda não testada com o jogo real no Linux**: veja [Linux e Steam Deck](#linux-e-steam-deck).
+Versão 1.6.25, 6 MB. **Ainda não testada com o jogo real no Linux**: veja [Linux e Steam Deck](#linux-e-steam-deck).
 
 > [!WARNING]
 > **Não use nenhum outro limitador de fps.** Desligue os limites do RivaTuner (RTSS), do painel da NVIDIA ou da AMD e de qualquer outro programa. O ArkhamSmooth tem o próprio limitador, e dois juntos se atrapalham: em um teste com os dois ligados, o fps ficou em 165, o limite do RivaTuner, em vez de 200.
@@ -34,7 +34,7 @@ Versão 1.6.24, 6 MB. **Ainda não testada com o jogo real no Linux**: veja [Lin
 É preciso ter Windows de 64 bits. A preparação dos shaders e o ritmo igual dos quadros precisam de um driver de vídeo [compatível com o DXVK](https://github.com/doitsujin/dxvk/wiki/Driver-support). Sem ele, o ArkhamSmooth usa o DirectX do Windows e segue sem essas duas partes.
 
 > [!NOTE]
-> **A versão 1.6.24 só rodou no jogo real em um PC**: Windows, versão da Steam, Ryzen 7 9800X3D e RTX 5090. O que ela faz em outros PCs (placas de vídeo antigas, menos memória, menos núcleos) só foi testado em simulador, com um pequeno programa no lugar do jogo. Conte como foi em [Issues](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/issues).
+> **A versão 1.6.25 ainda não rodou no jogo real.** A única mudança de comportamento em relação à 1.6.24 é que o limitador de fps ignora o limite do launcher, o que passou em simulador. A 1.6.24 só rodou no jogo real em um PC: Windows, versão da Steam, Ryzen 7 9800X3D e RTX 5090. O que o mod faz em outros PCs (placas de vídeo antigas, menos memória, menos núcleos) só foi testado em simulador, com um pequeno programa no lugar do jogo. Conte como foi em [Issues](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/issues).
 
 ## Linux e Steam Deck
 
@@ -69,7 +69,7 @@ Estas são as opções que o ArkhamSmooth define no lugar do launcher. Mude-as e
 |---|---|---|
 | DirectX 11 | Ligado | `DX11` |
 | VSync | Desligado. Sem G-Sync ou FreeSync, use 1 se a imagem aparecer cortada | `VSync` |
-| Limite de fps | O limitador do ArkhamSmooth substitui o do jogo: 5% abaixo dos Hz do monitor, no máximo 200. Um limite menor no launcher é respeitado | `FpsCap`, `VrrMargin` |
+| Limite de fps | O limitador do ArkhamSmooth substitui o do jogo: 5% abaixo dos Hz do monitor, no máximo 200. O limite do launcher é ignorado, a não ser que `FpsCap=0` desligue este limitador | `FpsCap`, `VrrMargin` |
 | Suavização do mouse | Desligada | `DirectMouse` |
 | Memória para texturas | 2047 MB, o máximo que o jogo aceita, e menos em placas com pouca memória | `PoolSize` |
 | Distância de detalhe de personagens, efeitos, marcas e destroços | Aumentada | `[Override:SystemSettings]` |

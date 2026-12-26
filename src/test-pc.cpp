@@ -16,16 +16,14 @@ static int bad;
 static std::string Utf16(const char* s) { std::string r("\xFF\xFE"); for (; *s; s++) { r += *s; r += '\0'; } return r; }
 int main() {
     // Monitor.
-    CHECK(LimiterFps(200, 5, 0, 240, false) == 200);
-    CHECK(LimiterFps(200, 5, 202, 240, false) == 200);
-    CHECK(LimiterFps(200, 5, 0, 144, false) == 136);
-    CHECK(LimiterFps(200, 5, 0, 60, false) == 57);
-    CHECK(LimiterFps(200, 5, 0, 0, false) == 200);
-    CHECK(LimiterFps(200, 0, 0, 60, false) == 200);
-    CHECK(LimiterFps(200, 5, 30, 60, false) == 30);
-    CHECK(LimiterFps(200, 5, 0, 59, true) > 60);        // 59.94 Hz with VSync
-    CHECK(LimiterFps(200, 5, 0, 240, true) == 200);
-    CHECK(LimiterFps(200, 5, 30, 60, true) == 30);
+    CHECK(LimiterFps(200, 5, 240, false) == 200);
+    CHECK(LimiterFps(200, 5, 144, false) == 136);
+    CHECK(LimiterFps(200, 5, 60, false) == 57);
+    CHECK(LimiterFps(200, 5, 0, false) == 200);
+    CHECK(LimiterFps(200, 0, 60, false) == 200);
+    CHECK(LimiterFps(200, 5, 59, true) > 60);        // 59.94 Hz with VSync
+    CHECK(LimiterFps(200, 5, 240, true) == 200);
+    CHECK(LimiterFps(30, 5, 60, true) == 30);
     // Loading time per frame.
     CHECK(LoadSliceFor(2000, 5000) == 2000);
     CHECK(LoadSliceFor(2000, 3000) == 2000);

@@ -10,8 +10,8 @@ void LimiterRenderer(HMODULE d3d11);     // lets DXVK even out the frames
 void LimiterWindow(HWND w);              // the window whose monitor sets the limit
 // synced: the frame waits for the monitor (VSync).
 void LimiterPresent(bool synced);
-// The limit for a cap, a margin below the monitor in percent, the launcher's limit and the monitor.
-double LimiterFps(unsigned cap, unsigned margin, double launcher, unsigned hz, bool synced);                   // a frame was handed over; render thread
+// The limit for a cap, a margin below the monitor in percent and the monitor.
+double LimiterFps(unsigned cap, unsigned margin, unsigned hz, bool synced);
 // One look of the game at its message queue.
 struct QueueLook {
     const void* site;                    // the code that wants the queue emptied

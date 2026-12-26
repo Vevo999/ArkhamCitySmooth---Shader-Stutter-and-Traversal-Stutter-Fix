@@ -13,7 +13,7 @@ struct Config {
 };
 
 bool IEquals(const std::string& a, const std::string& b);
-extern double g_fpsLimitSeen;   // MaxSmoothedFrameRate of the user ini
+extern double g_fpsLimitSeen;   // MaxSmoothedFrameRate of the user ini, which the launcher sets; only for the log
 
 extern Config g_cfg;
 

@@ -1,4 +1,4 @@
-ArkhamSmooth 1.6.24 - unofficial fan project / projeto de fa, nao oficial
+ArkhamSmooth 1.6.25 - unofficial fan project / projeto de fa, nao oficial
 https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix
 
 === ENGLISH ===

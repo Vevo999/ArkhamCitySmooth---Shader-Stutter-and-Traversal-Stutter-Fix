@@ -122,9 +122,8 @@ void LimiterWindow(HWND w) { g_window = w; }
 
 void LimiterPresent(bool synced) { g_synced = synced; InterlockedIncrement(&g_presents); }
 
-double LimiterFps(unsigned cap, unsigned margin, double launcher, unsigned hz, bool synced) {
+double LimiterFps(unsigned cap, unsigned margin, unsigned hz, bool synced) {
     double fps = cap;
-    if (launcher >= 20) fps = std::min(fps, launcher);
     if (!hz) return fps;
     // With VSync the monitor sets the pace. A limit just below it would repeat a frame now
     // and then, so ours stays above. Windows also says 59 for 59.94.
@@ -244,7 +243,7 @@ void LimiterPoll() {
         EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
         hz = dm.dmDisplayFrequency;
     const bool synced = g_synced != 0;
-    const double fps = LimiterFps(g_cap, g_margin, g_fpsLimitSeen, hz, synced);
+    const double fps = LimiterFps(g_cap, g_margin, hz, synced);
     LONG interval = (LONG)(g_freq / fps);
     if (interval != lastInterval || hz != lastHz) {
         lastInterval = interval; lastHz = hz;
@@ -252,7 +251,7 @@ void LimiterPoll() {
         // The pacer may hold a frame for 30% of the interval. At 60 fps that is 5 ms of
         // delay in the controls, for a difference that is hard to see there.
         if (g_pacer) g_pacer(!synced && interval <= g_freq / 115 ? 3 : 0, interval, nullptr);
-        LogLine("limite de fps: %.0f (monitor em %lu Hz%s)", fps, hz, synced ? ", VSync ligado" : "");
+        LogLine("limite de fps: %.0f (monitor em %lu Hz%s), o do launcher (%.0f) e ignorado", fps, hz, synced ? ", VSync ligado" : "", g_fpsLimitSeen);
     }
     if (g_pacer) {
         PacerStats s = {sizeof(s), 0, 0, 0, 0, 0, 0, 0};
