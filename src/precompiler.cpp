@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <d3d11.h>
+#include <dxgi1_4.h>
 #include <x86intrin.h>
 #include <algorithm>
 #include <cstdarg>
@@ -26,7 +27,7 @@ const LONG kWorkerBudget = 16000;      // shaders per worker process at most
 const LONG kTessCost = 16;             // a tessellation set counts as this many shaders
 const SIZE_T kMinFree = (SIZE_T)1400 << 20;
 const int kMaxSkips = 64;
-enum { EXIT_OK = 0, EXIT_NO_DEVICE = 43, EXIT_NO_DATA = 44 };   // abort() exits with 3
+enum { EXIT_OK = 0, EXIT_NO_DEVICE = kProbeNoDevice, EXIT_NO_DATA = 44 };   // abort() exits with 3
 
 struct Shared {
     volatile LONG next;         // everything before this item is compiled
@@ -41,7 +42,7 @@ struct Shared {
     // followed by ShaderRef[shaders], TessSet[tess], blob bytes
 };
 
-std::wstring g_self, g_exeName, g_helperDir, g_gameDir;
+std::wstring g_self, g_exeName, g_helperDir, g_gameDir, g_stateDir;
 HANDLE g_log = INVALID_HANDLE_VALUE;
 
 void Log(const char* fmt, ...) {
@@ -65,6 +66,7 @@ void InitPaths() {
     g_exeName = g_self.substr(s + 1);
     g_helperDir = g_self.substr(0, s + 1);
     g_gameDir = g_self.substr(0, g_self.find_last_of(L'\\', s - 1) + 1);
+    g_stateDir = StateDir(g_gameDir);
 }
 
 // ---------------------------------------------------------------- worker
@@ -285,7 +287,49 @@ int Worker(const wchar_t* mapName) {
     return EXIT_OK;
 }
 
+// ---------------------------------------------------------------- probe
+int Probe(bool windows) {
+    static const char kMarker[] = PROBE_MARKER;
+    __asm__ __volatile__("" : : "r"(kMarker));     // keeps it in the file
+    SetEnvironmentVariableW(L"DXVK_LOG_PATH", g_stateDir.c_str());
+    std::wstring dir = g_gameDir;
+    if (windows) {
+        wchar_t p[MAX_PATH];
+        GetSystemDirectoryW(p, MAX_PATH);
+        dir = std::wstring(p) + L"\\";
+    }
+    HMODULE dxgi = LoadLibraryExW((dir + L"dxgi.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    HMODULE d3d = dxgi ? LoadLibraryExW((dir + L"d3d11.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) : nullptr;
+    auto cf = d3d ? (CreateFactoryFn)(void*)GetProcAddress(dxgi, "CreateDXGIFactory") : nullptr;
+    auto cd = d3d ? (PFN_D3D11_CREATE_DEVICE)(void*)GetProcAddress(d3d, "D3D11CreateDevice") : nullptr;
+    IDXGIFactory* f = nullptr;
+    IDXGIAdapter* a = nullptr;
+    if (!cf || !cd || FAILED(cf(__uuidof(IDXGIFactory), (void**)&f)) || !f || FAILED(f->EnumAdapters(0, &a))) return EXIT_NO_DEVICE;
+    ID3D11Device* dev = nullptr;
+    D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
+    if (FAILED(cd(a, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &dev, nullptr, nullptr)) || !dev) return EXIT_NO_DEVICE;
+    // A 32-bit program sees at most 3 or 4 GB in the description. The budget has the real
+    // number, minus what other programs use, and for a card inside the processor it counts
+    // the RAM that the card may use.
+    ULONGLONG bytes = 0;
+    DXGI_ADAPTER_DESC d;
+    if (SUCCEEDED(a->GetDesc(&d))) bytes = d.DedicatedVideoMemory;
+    IDXGIAdapter3* a3 = nullptr;
+    DXGI_QUERY_VIDEO_MEMORY_INFO m = {};
+    if (SUCCEEDED(a->QueryInterface(__uuidof(IDXGIAdapter3), (void**)&a3)) && SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &m)))
+        bytes = std::max<ULONGLONG>(bytes, m.Budget);
+    dev->Release();
+    // Nothing else is closed: a driver that crashes while it unloads would spoil the answer.
+    TerminateProcess(GetCurrentProcess(), kProbeOk | (DWORD)std::min<ULONGLONG>(bytes >> 20, 0xFFFF));
+    return EXIT_NO_DEVICE;
+}
+
 // ---------------------------------------------------------------- window
+// The window speaks Portuguese on a Windows in Portuguese and English on all others.
+const wchar_t* Say(const wchar_t* pt, const wchar_t* en) {
+    static const bool portuguese = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_PORTUGUESE;
+    return portuguese ? pt : en;
+}
 HWND g_wnd, g_text, g_bar, g_button;
 volatile LONG g_skip, g_finished;
 
@@ -293,7 +337,7 @@ LRESULT CALLBACK WndProc(HWND w, UINT m, WPARAM a, LPARAM b) {
     if (m == WM_CLOSE || (m == WM_COMMAND && (HWND)b == g_button)) {
         InterlockedExchange(&g_skip, 1);
         EnableWindow(g_button, FALSE);
-        SetWindowTextW(g_text, L"Salvando o que j\u00e1 foi preparado...");
+        SetWindowTextW(g_text, Say(L"Salvando o que j\u00e1 foi preparado...", L"Saving what is ready..."));
         return 0;
     }
     if (m == WM_CTLCOLORSTATIC) return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
@@ -314,11 +358,11 @@ void CreateUi() {
     DWORD style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&r, style, FALSE);
     int cw = r.right - r.left, ch = r.bottom - r.top;
-    g_wnd = CreateWindowExW(WS_EX_APPWINDOW, c.lpszClassName, L"ArkhamSmooth: preparando os shaders", style, (GetSystemMetrics(SM_CXSCREEN) - cw) / 2,
+    g_wnd = CreateWindowExW(WS_EX_APPWINDOW, c.lpszClassName, Say(L"ArkhamSmooth: preparando os shaders", L"ArkhamSmooth: preparing the shaders"), style, (GetSystemMetrics(SM_CXSCREEN) - cw) / 2,
                             (GetSystemMetrics(SM_CYSCREEN) - ch) / 2, cw, ch, nullptr, nullptr, c.hInstance, nullptr);
-    g_text = CreateWindowW(L"STATIC", L"Lendo os shaders do jogo...", WS_CHILD | WS_VISIBLE, px(20), px(16), px(440), px(70), g_wnd, nullptr, c.hInstance, nullptr);
+    g_text = CreateWindowW(L"STATIC", Say(L"Lendo os shaders do jogo...", L"Reading the game's shaders..."), WS_CHILD | WS_VISIBLE, px(20), px(16), px(440), px(70), g_wnd, nullptr, c.hInstance, nullptr);
     g_bar = CreateWindowW(PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE, px(20), px(92), px(440), px(22), g_wnd, nullptr, c.hInstance, nullptr);
-    g_button = CreateWindowW(L"BUTTON", L"Jogar agora e continuar na pr\u00f3xima vez", WS_CHILD | WS_VISIBLE | WS_TABSTOP, px(180), px(130), px(280), px(32), g_wnd, nullptr, c.hInstance, nullptr);
+    g_button = CreateWindowW(L"BUTTON", Say(L"Jogar agora e continuar na pr\u00f3xima vez", L"Play now and continue next time"), WS_CHILD | WS_VISIBLE | WS_TABSTOP, px(180), px(130), px(280), px(32), g_wnd, nullptr, c.hInstance, nullptr);
     HFONT f = CreateFontW(-px(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     for (HWND w : {g_text, g_button}) SendMessageW(w, WM_SETFONT, (WPARAM)f, TRUE);
     SendMessageW(g_bar, PBM_SETRANGE32, 0, 1000);
@@ -331,13 +375,15 @@ void ShowProgress(LONG done, LONG total, LONG base, ULONGLONG since) {
     ULONGLONG now = GetTickCount64();
     if (now - last < 500 || g_skip) return;
     last = now;
-    wchar_t eta[80] = L"calculando o tempo restante", t[400];
+    wchar_t eta[80], t[400];
+    wcscpy(eta, Say(L"calculando o tempo restante", L"working out the time left"));
     if (now - since > 15000 && done > base) {
         double s = (double)(now - since) / 1000 * (total - done) / (done - base);
-        if (s < 60) wcscpy(eta, L"falta menos de 1 minuto");
-        else swprintf(eta, 80, L"faltam cerca de %d min", (int)(s / 60 + 0.5));
+        if (s < 60) wcscpy(eta, Say(L"falta menos de 1 minuto", L"less than 1 minute left"));
+        else swprintf(eta, 80, Say(L"faltam cerca de %d min", L"about %d min left"), (int)(s / 60 + 0.5));
     }
-    swprintf(t, 400, L"%ld de %ld (%d%%), %ls.\n\nIsto acontece s\u00f3 na primeira vez e depois de atualizar o driver de v\u00eddeo. O jogo abre sozinho no final.",
+    swprintf(t, 400, Say(L"%ld de %ld (%d%%), %ls.\n\nIsto acontece s\u00f3 na primeira vez e depois de atualizar o driver de v\u00eddeo. O jogo abre sozinho no final.",
+             L"%ld of %ld (%d%%), %ls.\n\nThis happens only the first time and after a video driver update. The game opens by itself at the end."),
              done, total, (int)(100.0 * done / total), eta);
     SetWindowTextW(g_text, t);
     SendMessageW(g_bar, PBM_SETPOS, (WPARAM)(1000.0 * done / total), 0);
@@ -429,7 +475,7 @@ DWORD WINAPI CoordinatorThread(void*) {
     Log("inicio em %ld de %lu, leitura em %.1fs", base, s->total, (since - t0) / 1000.0);
 
     AppendEnv(L"DXVK_CONFIG", L"dxvk.enableGraphicsPipelineLibrary = True");   // only the parts the game links, not full pipelines
-    SetEnvironmentVariableW(L"DXVK_LOG_PATH", g_helperDir.c_str());
+    SetEnvironmentVariableW(L"DXVK_LOG_PATH", g_stateDir.c_str());
     // Workers end together with this process.
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {};
@@ -507,13 +553,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);   // a crash must not stop on a dialog
     InitPaths();
     if (__argc == 3 && !wcscmp(__wargv[1], L"--worker")) return Worker(__wargv[2]);
+    if (__argc == 2 && !wcscmp(__wargv[1], L"--probe")) return Probe(false);
+    if (__argc == 2 && !wcscmp(__wargv[1], L"--probe-windows")) return Probe(true);
     if (__argc != 2 || wcscmp(__wargv[1], L"--precompile")) {
-        MessageBoxW(nullptr, L"Este programa \u00e9 aberto pelo jogo. Abra o Batman: Arkham City pela Steam.", L"ArkhamSmooth", MB_ICONINFORMATION);
+        MessageBoxW(nullptr, Say(L"Este programa \u00e9 aberto pelo jogo. Abra o Batman: Arkham City.", L"The game opens this program. Start Batman: Arkham City instead."), L"ArkhamSmooth", MB_ICONINFORMATION);
         return 1;
     }
     CreateMutexW(nullptr, FALSE, L"Local\\ArkhamSmoothPrecompile");
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 1;
-    g_log = CreateFileW((g_helperDir + L"precompile.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
+    g_log = CreateFileW((g_stateDir + L"precompile.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
     CreateUi();
     HANDLE t = CreateThread(nullptr, 0, CoordinatorThread, nullptr, 0, nullptr);
     while (!g_finished) {

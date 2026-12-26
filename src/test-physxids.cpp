@@ -1,5 +1,5 @@
 // Runs the search of a real PhysXCore.dll and ours over the same lists.
-// Usage: test-physxids.exe <text section of PhysXCore.dll> <offset of the function in it>
+// Usage: test-physxids.exe <text section of PhysXCore.dll> <offset of the function in it> [1 = SSE4.1, 2 = AVX2]
 #include "physxids.h"
 #include <cstdio>
 #include <cstdarg>
@@ -27,7 +27,8 @@ static DWORD Call(void* f, Ids* ids, bool* kept) {
     *kept = b == 0x11111111 && s == 0x22222222 && d == (DWORD)in && !memcmp(in, out, sizeof(in));
     return r;
 }
-int main(int, char** v) {
+int main(int c, char** v) {
+    if (!PhysXIdsUse(c > 3 ? atoi(v[3]) : 2)) { puts("NOT SUPPORTED HERE"); return 1; }
     FILE* f = fopen(v[1], "rb"); fseek(f, 0, SEEK_END); DWORD size = ftell(f); rewind(f);
     BYTE* a = (BYTE*)VirtualAlloc(0, size, MEM_COMMIT, PAGE_EXECUTE_READWRITE); BYTE* b = (BYTE*)VirtualAlloc(0, size, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     fread(a, 1, size, f); memcpy(b, a, size);

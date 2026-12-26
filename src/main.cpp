@@ -17,6 +17,7 @@
 #include "limiter.h"
 #include "physxids.h"
 #include "loadslice.h"
+#include "objects.h"
 #include "gcthreads.h"
 #include "threads.h"
 #include "codestudy.h"
@@ -84,12 +85,106 @@ static void Precompile() {
     LogLine("preparacao dos shaders: %u de %u em %.0fs", s.next, s.total, (double)(Now() - t) / f.QuadPart);
 }
 
+// True when the helper knows how to probe. One from an older version would open a window.
+static bool HelperProbes(const std::wstring& helper) {
+    HANDLE h = CreateFileW(helper.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    std::string s(GetFileSize(h, nullptr), 0);
+    DWORD got = 0;
+    bool ok = s.size() < 16u << 20 && ReadFile(h, &s[0], (DWORD)s.size(), &got, nullptr) && s.find(PROBE_MARKER) != std::string::npos;
+    CloseHandle(h);
+    return ok;
+}
+
+// Runs in a process of its own, as a driver that does not get along with DXVK may crash.
+// Returns the exit code, 0 when it did not end in time.
+static DWORD Probe(const std::wstring& helper, const wchar_t* option) {
+    std::wstring cmd = L"\"" + helper + L"\" " + option;
+    STARTUPINFOW si = {}; si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(helper.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, g_dir.c_str(), &si, &pi)) return 0;
+    DWORD code = 0;
+    if (WaitForSingleObject(pi.hProcess, 30000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+    else TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    return code;
+}
+static bool ProbeGood(DWORD code) { return (code & 0xFFFF0000) == kProbeOk; }
+
+static bool ReadAll(const wchar_t* path, std::string& out, FILETIME* ft = nullptr);
+
+// DXVK needs a recent Vulkan driver, which older video cards never got. There the DirectX of
+// Windows does the drawing, as without this fix. A good answer is kept until the driver or
+// DXVK changes, and a bad one is asked for again at every start.
+enum Renderer { USE_DXVK, USE_WINDOWS, USE_WINDOWS_DX9 };
+static Renderer PickRenderer(unsigned& videoMB) {
+    videoMB = 0;
+    const std::wstring helper = g_dir + kHelperDir + g_exeName;
+    const bool probes = HelperProbes(helper);
+    if (g_cfg.renderer == Config::DXVK || !probes) {
+        if (g_cfg.renderer == Config::WINDOWS) return USE_WINDOWS;
+        LogLine("DXVK usado sem teste: %s", probes ? "Renderer=dxvk" : "ArkhamSmooth\\BatmanAC.exe ausente ou antigo");
+        return USE_DXVK;
+    }
+    if (g_cfg.renderer == Config::AUTO) {
+        const std::wstring path = StateDir(g_dir) + L"video.txt";
+        const std::string key = "1|" + FileStamp(g_dir + L"d3d11.dll") + "|" + FileStamp(g_dir + L"dxgi.dll") + "|" + DriverVersions() + "|";
+        std::string known;
+        // Wine does not tell when the video driver changes. Asking the driver itself here, inside
+        // the game, could crash it before the probe, so there the probe runs at every start.
+        if (!OnWine() && ReadAll(path.c_str(), known) && known.size() > key.size() && !known.compare(0, key.size(), key)) {
+            videoMB = strtoul(known.c_str() + key.size(), nullptr, 10);
+            return USE_DXVK;
+        }
+        DWORD code = Probe(helper, L"--probe");
+        if (!ProbeGood(code) && code != kProbeNoDevice) { LogLine("teste do DXVK falhou (0x%lx), repetindo", code); code = Probe(helper, L"--probe"); }
+        if (ProbeGood(code)) {
+            videoMB = code & 0xFFFF;
+            std::string text = key + std::to_string(videoMB);
+            HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+            DWORD w;
+            if (h != INVALID_HANDLE_VALUE) { WriteFile(h, text.data(), (DWORD)text.size(), &w, nullptr); CloseHandle(h); }
+            LogLine("DXVK testado e aceito, %u MB de video", videoMB);
+            return USE_DXVK;
+        }
+        LogLine("esta placa de video ou este driver nao serve para o DXVK 3.2.1 (0x%lx): usando o DirectX do Windows. Detalhes em BatmanAC_dxgi.log e BatmanAC_d3d11.log, na pasta %ls", code, StateDir(g_dir).c_str());
+    }
+    DWORD code = Probe(helper, L"--probe-windows");
+    if (ProbeGood(code)) { videoMB = code & 0xFFFF; return USE_WINDOWS; }
+    LogLine("o Windows tambem nao abriu o DirectX 11 (0x%lx): usando o DirectX 9", code);
+    return USE_WINDOWS_DX9;
+}
+
+static HMODULE LoadSystem(const wchar_t* name) {
+    wchar_t p[MAX_PATH];
+    GetSystemDirectoryW(p, MAX_PATH);
+    return LoadLibraryExW((std::wstring(p) + L"\\" + name).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+}
+
 static volatile LONG g_rendererOnce;
 static void LoadRenderer() {
-    if (!g_cfg.dx11 || InterlockedExchange(&g_rendererOnce, 1)) return;
+    if (g_rendererOnce || InterlockedExchange(&g_rendererOnce, 1)) return;
     DWORD e = GetLastError();
+    const bool local11 = GetFileAttributesW((g_dir + L"dxgi.dll").c_str()) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW((g_dir + L"d3d11.dll").c_str()) != INVALID_FILE_ATTRIBUTES;
+    unsigned videoMB = 0;
+    const Renderer use = local11 ? PickRenderer(videoMB) : USE_DXVK;
+    if (use != USE_DXVK) {
+        // Windows would find the DXVK files first, as they are next to the game. With its own
+        // already loaded, and in this order, it takes those.
+        g_dxgi = LoadSystem(L"dxgi.dll");
+        g_d3d11 = LoadSystem(L"d3d11.dll");
+        HMODULE d3d9 = LoadSystem(L"d3d9.dll");
+        UseDirect3D9(d3d9);
+        if (use == USE_WINDOWS_DX9) { g_cfg.dx11 = false; SetOverride(g_cfg.overrides, "SystemSettings", "AllowD3D11", "False"); }
+        LogLine("DirectX do Windows: dxgi=%d d3d11=%d d3d9=%d, DirectX %d", g_dxgi != nullptr, g_d3d11 != nullptr, d3d9 != nullptr, g_cfg.dx11 ? 11 : 9);
+    }
+    MEMORYSTATUSEX ms; ms.dwLength = sizeof(ms);
+    const unsigned ramMB = GlobalMemoryStatusEx(&ms) ? (unsigned)(ms.ullTotalPhys >> 20) : 0;
+    const unsigned pool = FitTexturePool(g_cfg.overrides, videoMB, ramMB);
+    if (pool) LogLine("memoria para texturas: %u MB (video %u MB, RAM %u MB)", pool, videoMB, ramMB);
+    if (!g_cfg.dx11 || use != USE_DXVK) { SetLastError(e); return; }
     std::wstring dxgi = g_dir + L"dxgi.dll", d3d11 = g_dir + L"d3d11.dll";
-    if (GetFileAttributesW(dxgi.c_str()) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW(d3d11.c_str()) != INVALID_FILE_ATTRIBUTES) {
+    if (local11) {
         Precompile();
         if (!g_cfg.asyncPipelines) {
             // Read by the DXVK build that comes with this DLL.
@@ -109,8 +204,10 @@ static void LoadRenderer() {
     SetLastError(e);
 }
 
+void BeforeDirect3D9() { LoadRenderer(); }
+
 // ---------------------------------------------------------------- files
-static bool ReadAll(const wchar_t* path, std::string& out, FILETIME* ft = nullptr) {
+static bool ReadAll(const wchar_t* path, std::string& out, FILETIME* ft) {
     HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     DWORD n = GetFileSize(h, nullptr), got = 0;
@@ -136,11 +233,13 @@ static HANDLE OpenPatchedIni(const wchar_t* path, DWORD access, DWORD share) {
     std::string text;
     FILETIME ft[3];
     if (!ReadAll(path, text, ft)) return INVALID_HANDLE_VALUE;
-    if (text.size() >= 2 && ((unsigned char)text[0] >= 0xEF || text[1] == 0)) {
-        LogLine("ini %ls em Unicode, nao alterado", base);
+    TextForm form;
+    if (!DecodeText(text, form)) {
+        LogLine("ini %ls em formato desconhecido, nao alterado", base);
         return INVALID_HANDLE_VALUE;
     }
     std::string patched = PatchIni(text, input ? g_cfg.inputOverrides : g_cfg.overrides, user, g_cfg.fpsCap != 0);
+    EncodeText(patched, form);
     static volatile LONG seq;
     wchar_t name[80];
     swprintf(name, 80, L"\\ArkhamSmooth_%lu_%ld.ini", GetCurrentProcessId(), InterlockedIncrement(&seq));
@@ -304,7 +403,8 @@ static ULONGLONG ReadIntoCache(const std::wstring& path, void* buf, DWORD chunk,
 // The compiled shaders are read from disk when the game first uses them. After
 // Windows restarts those reads are slow enough to notice.
 static void PrefetchShaderCaches(void* buf, DWORD chunk) {
-    const wchar_t* dirs[] = {L"%LOCALAPPDATA%\\dxvk\\", L"%LOCALAPPDATA%\\NVIDIA\\GLCache\\", L"%USERPROFILE%\\AppData\\LocalLow\\NVIDIA\\DXCache\\", L"%LOCALAPPDATA%\\NVIDIA\\DXCache\\"};
+    const wchar_t* dirs[] = {L"%LOCALAPPDATA%\\dxvk\\", L"%LOCALAPPDATA%\\NVIDIA\\GLCache\\", L"%USERPROFILE%\\AppData\\LocalLow\\NVIDIA\\DXCache\\", L"%LOCALAPPDATA%\\NVIDIA\\DXCache\\",
+                             L"%LOCALAPPDATA%\\AMD\\VkCache\\", L"%USERPROFILE%\\AppData\\LocalLow\\Intel\\ShaderCache\\"};
     ULONGLONG done = 0, budget = 2048ull << 20;
     LONGLONG t = Now();
     unsigned count = 0;
@@ -391,6 +491,7 @@ static BOOL WINAPI Hook_PeekMessageW(MSG* m, HWND w, UINT lo, UINT hi, UINT remo
         // The main thread loads PhysX, so here that is finished.
         if (g_cfg.physxFix) PhysXIdsPoll();
         LoadSliceFrame();
+        ObjectsFrame();
         // Waiting first lets this frame see the input that arrives meanwhile.
         LimiterWait();
     } else if (LimiterSkip(look)) {
@@ -481,9 +582,13 @@ static void Start(HMODULE self) {
         DWORD w;
         if (h != INVALID_HANDLE_VALUE) { WriteFile(h, text.data(), (DWORD)text.size(), &w, nullptr); CloseHandle(h); }
     }
+    TextForm form;
+    DecodeText(text, form);
     g_cfg = ParseConfig(text);
-    StatsInit(g_dir + L"ArkhamSmooth.log", GetCurrentThreadId(), g_cfg.log);
-    LogLine("ArkhamSmooth 1.6.21 DX11=%d FpsCap=%u FastEvents=%d VSync=%d GcThreads=%u PhysXFix=%d LoadSliceUs=%u Prefetch=%d MemoryCache=%dMB", g_cfg.dx11, g_cfg.fpsCap, g_cfg.fastEvents, g_cfg.vsync, g_cfg.gcThreads, g_cfg.physxFix, g_cfg.loadSliceUs, g_cfg.prefetch, g_cfg.memoryCache ? g_cfg.memoryCacheMB : 0);
+    // In a folder that only the administrator can change, the log goes to the state folder.
+    std::wstring logDir = StateDir(g_dir) == g_dir + kHelperDir ? g_dir : StateDir(g_dir);
+    StatsInit(logDir + L"ArkhamSmooth.log", GetCurrentThreadId(), g_cfg.log);
+    LogLine("ArkhamSmooth 1.6.24 DX11=%d FpsCap=%u FastEvents=%d VSync=%d GcThreads=%u PhysXFix=%d LoadSliceUs=%u ObjectDistance=%u Prefetch=%d MemoryCache=%dMB", g_cfg.dx11, g_cfg.fpsCap, g_cfg.fastEvents, g_cfg.vsync, g_cfg.gcThreads, g_cfg.physxFix, g_cfg.loadSliceUs, g_cfg.objectDistance, g_cfg.prefetch, g_cfg.memoryCache ? g_cfg.memoryCacheMB : 0);
 
     if (OnWine()) LogLine("sistema: Wine ou Proton");
 
@@ -495,7 +600,7 @@ static void Start(HMODULE self) {
     PatchImport(k32, "CreateDirectoryW", 0, (void*)&Hook_CreateDirectoryW);
     if (g_cfg.log) PatchImport(k32, "ReadFile", 0, (void*)&Hook_ReadFile);
     if (g_cfg.log || g_cfg.dx11 || g_cfg.fastEvents) PatchImport(k32, "GetProcAddress", 0, (void*)&Hook_GetProcAddress);
-    if (g_cfg.log) PatchImport("d3d9.dll", "Direct3DCreate9", 0, (void*)&Hook_Direct3DCreate9);
+    PatchImport("d3d9.dll", "Direct3DCreate9", 0, (void*)&Hook_Direct3DCreate9);
     if (g_cfg.memoryCache) MemCacheInit((size_t)g_cfg.memoryCacheMB << 20);
     if (g_cfg.memoryCache || g_cfg.log) {
         PatchImport(k32, "VirtualAlloc", 0, (void*)&Timed_VirtualAlloc);
@@ -530,10 +635,10 @@ static void Start(HMODULE self) {
     PatchImport("USER32.dll", "PeekMessageW", 0, (void*)&Hook_PeekMessageW);
     DisableTimerThrottling();
     LoadSliceInit(g_cfg.loadSliceUs);
+    ObjectsInit(g_cfg.objectDistance);
     if (g_cfg.affinityFix) PreferCacheGroup(g_cfg.ownCores);
     if (g_cfg.gcThreads > 1) {
-        GcThreadsInit(g_cfg.gcThreads);
-        PatchImport(k32, "InterlockedIncrement", 0, (void*)&Gc_InterlockedIncrement);
+        if (GcThreadsInit(g_cfg.gcThreads)) PatchImport(k32, "InterlockedIncrement", 0, (void*)&Gc_InterlockedIncrement);
     }
     // Under Wine, stopping a thread to look at it costs several calls to another process,
     // and at 60 fps the sampler would do that in every frame.

@@ -6,6 +6,7 @@
 #include "limiter.h"
 #include "physxids.h"
 #include "loadslice.h"
+#include "objects.h"
 #include "gcthreads.h"
 #include "config.h"
 #include <cstdarg>
@@ -60,6 +61,7 @@ void Report(const char* label, const LONG* h, LONG hitches) {
     if (g_cfg.gcThreads > 1) GcThreadsReport();
     PhysXIdsReport();
     LoadSliceReport();
+    ObjectsReport();
 }
 }
 

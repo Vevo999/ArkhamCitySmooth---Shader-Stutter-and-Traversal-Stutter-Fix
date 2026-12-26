@@ -1,4 +1,6 @@
 #include "config.h"
+#include <windows.h>
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -43,6 +45,51 @@ static bool ParseKey(const std::string& line, std::string& key, std::string& val
     return !key.empty();
 }
 
+bool DecodeText(std::string& s, TextForm& form) {
+    form = TEXT_PLAIN;
+    if (s.size() >= 3 && !memcmp(s.data(), "\xEF\xBB\xBF", 3)) { form = TEXT_UTF8; s.erase(0, 3); return true; }
+    if (s.size() >= 2 && !memcmp(s.data(), "\xFE\xFF", 2)) return false;      // big endian: nothing on Windows writes it
+    if (s.size() < 2 || memcmp(s.data(), "\xFF\xFE", 2)) return true;
+    form = TEXT_UTF16;
+    std::wstring w((s.size() - 2) / 2, 0);
+    memcpy(&w[0], s.data() + 2, w.size() * 2);
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0 && !w.empty()) return false;
+    s.assign(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr);
+    return true;
+}
+
+void EncodeText(std::string& s, TextForm form) {
+    if (form == TEXT_UTF8) s.insert(0, "\xEF\xBB\xBF");
+    if (form != TEXT_UTF16) return;
+    std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0), 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], (int)w.size());
+    s.assign("\xFF\xFE");
+    s.append((const char*)w.data(), w.size() * 2);
+}
+
+void SetOverride(std::vector<Override>& ov, const char* section, const char* key, const char* value) {
+    bool found = false;
+    for (Override& o : ov) if (IEquals(o.section, section) && IEquals(o.key, key)) { o.value = value; found = true; }
+    if (!found) ov.push_back({section, key, value});
+}
+
+unsigned FitTexturePool(std::vector<Override>& ov, unsigned videoMB, unsigned ramMB) {
+    unsigned most = 2047;
+    if (videoMB) most = std::min(most, videoMB / 2);
+    if (ramMB) most = std::min(most, ramMB / 4);
+    most = std::max(most, 256u);
+    unsigned used = 0;
+    for (Override& o : ov) {
+        if (!IEquals(o.section, "TextureStreaming") || !IEquals(o.key, "PoolSize")) continue;
+        unsigned v = (unsigned)strtoul(o.value.c_str(), nullptr, 10);
+        if (v > most) o.value = std::to_string(v = most);
+        used = v;
+    }
+    return used;
+}
+
 Config ParseConfig(const std::string& text) {
     Config c;
     std::string section, k, v;
@@ -57,6 +104,7 @@ Config ParseConfig(const std::string& text) {
         if (!IEquals(section, "Main")) continue;
         unsigned n = (unsigned)strtoul(v.c_str(), nullptr, 10);
         if (IEquals(k, "DX11")) c.dx11 = n != 0;
+        else if (IEquals(k, "Renderer")) c.renderer = IEquals(v, "dxvk") ? Config::DXVK : IEquals(v, "windows") ? Config::WINDOWS : Config::AUTO;
         else if (IEquals(k, "Prefetch")) c.prefetch = n != 0;
         else if (IEquals(k, "PrefetchMaxMB")) c.prefetchMaxMB = n;
         else if (IEquals(k, "MemoryCache")) c.memoryCache = n != 0;
@@ -72,6 +120,7 @@ Config ParseConfig(const std::string& text) {
         else if (IEquals(k, "OwnCores")) c.ownCores = n != 0;
         else if (IEquals(k, "GcThreads")) c.gcThreads = n > 0 ? n : 0;
         else if (IEquals(k, "LoadSliceUs")) c.loadSliceUs = n ? (n < 500 ? 500 : n) : 0;
+        else if (IEquals(k, "ObjectDistance")) c.objectDistance = n > 400 ? 400 : n;
         else if (IEquals(k, "PhysXFix")) c.physxFix = n != 0;
         else if (IEquals(k, "CodeStudy")) c.codeStudy = n != 0;
         else if (IEquals(k, "VSync")) c.vsync = n != 0;

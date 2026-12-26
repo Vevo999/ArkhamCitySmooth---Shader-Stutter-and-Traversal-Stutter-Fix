@@ -5,6 +5,9 @@ static const char kDefaultIni[] = R"INI(; ArkhamSmooth - correcao de engasgos pa
 [Main]
 ; 1 = usa o DirectX 11 do jogo, 0 = usa o DirectX 9
 DX11=1
+; Quem desenha: auto = o DXVK desta pasta, ou o DirectX do Windows quando a placa de video ou o
+; driver nao tem o que o DXVK exige. Tambem aceita dxvk e windows
+Renderer=auto
 ; Prepara todos os shaders antes do jogo abrir, na primeira vez e depois de
 ; atualizar o driver de video
 Precompile=1
@@ -28,9 +31,10 @@ AffinityFix=1
 ; 0 = deixa o limitador do proprio jogo. O limite e fixo e nao muda sozinho
 FpsCap=200
 ; O limite tambem fica esta porcentagem abaixo dos Hz do monitor, para o G-Sync ou
-; FreeSync nunca sair da faixa. 0 = ignora o monitor
+; FreeSync nunca sair da faixa. 0 = ignora o monitor. Com o VSync ligado nao se aplica
 VrrMargin=5
-; Iguala o intervalo entre os quadros na saida para a tela, segurando 1,5 ms no maximo
+; Iguala o intervalo entre os quadros na saida para a tela, segurando 30% de um quadro no
+; maximo (1,5 ms a 200 fps). Com limite abaixo de 115 fps fica desligado, para nao atrasar
 EvenFrames=1
 ; 0 = VSync do jogo sempre desligado, 1 = vale a opcao do launcher
 VSync=0
@@ -42,14 +46,19 @@ DirectMouse=1
 FastEvents=1
 ; Reserva um nucleo do processador para cada uma das tres threads que seguram o quadro.
 ; O resto do jogo e o driver usam os outros. So vale com 6 nucleos ou mais
-OwnCores=1
+OwnCores=0
 ; Divide entre esta quantidade de threads a busca que o jogo faz ao limpar a memoria.
 ; Muda um endereco do jogo na memoria, nunca o arquivo. Nesta versao a busca do jogo
-; roda depois e confere o resultado; se nao for igual, a nova se desliga. 0 = desliga
+; roda depois e confere o resultado; se nao for igual, a nova se desliga. Usa no maximo
+; metade dos processadores, e com menos de 4 fica desligada. 0 = desliga
 GcThreads=4
-; Tempo maximo por quadro para o jogo carregar o mapa, em microssegundos. O jogo usa 6000,
-; pensado para 60 fps, e a 200 isso ocupa o quadro inteiro. Muda so a memoria. 0 = desliga
+; Tempo maximo por quadro para o jogo carregar o mapa, em microssegundos, a 200 fps. Com
+; menos fps ele cresce junto com o quadro, ate os 6000 do jogo, que foram pensados para
+; 60 fps. Muda so a memoria. 0 = desliga
 LoadSliceUs=2000
+; Distancia em que objetos e predios detalhados aparecem, em porcentagem da distancia do
+; jogo. Mais longe pesa mais na placa de video. Muda so a memoria. 100 = como no jogo
+ObjectDistance=150
 ; Grava ArkhamSmooth.log com os engasgos e a causa provavel de cada um
 Log=1
 
@@ -58,7 +67,8 @@ Log=1
 ; o launcher. Aqui estao so os valores ligados aos engasgos.
 
 ; Memoria de video para texturas, em MB. 2047 e o maior valor que cabe na conta do
-; jogo, que e de 32 bits: 16384 estoura e vira 0, e 0 deixou as texturas borradas
+; jogo, que e de 32 bits: 16384 estoura e vira 0, e 0 deixou as texturas borradas. Com
+; menos de 4 GB de video ou 8 GB de RAM o valor baixa sozinho
 [Override:TextureStreaming]
 PoolSize=2047
 

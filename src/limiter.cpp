@@ -16,7 +16,9 @@ unsigned g_cap, g_margin;
 volatile LONG g_interval;                // in ticks, 0 = no limit
 volatile LONG g_presents;
 HWND volatile g_window;
+volatile LONG g_synced;                  // the last frame waited for the monitor
 HANDLE g_timer;
+bool g_oldTimer;
 LONGLONG g_spin;                         // the last part of a wait, which does not sleep
 
 // Main thread only.
@@ -102,6 +104,11 @@ void LimiterInit(unsigned fpsCap, unsigned vrrMargin) {
     // under load it can take more than one, so the last two are spent looking at the clock.
     g_timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     g_spin = g_freq * 2 / 1000;
+    // Older Windows: a common timer, which LimiterPoll makes tick every millisecond.
+    if (!g_timer) { g_timer = CreateWaitableTimerW(nullptr, FALSE, nullptr); g_oldTimer = true; }
+    // With one or two processors the other threads need the one that would be looking.
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    if (!g_oldTimer && si.dwNumberOfProcessors <= 2) g_spin = g_freq / 2000;
 }
 
 void LimiterRenderer(HMODULE d3d11) {
@@ -113,7 +120,18 @@ void LimiterRenderer(HMODULE d3d11) {
 
 void LimiterWindow(HWND w) { g_window = w; }
 
-void LimiterPresent() { InterlockedIncrement(&g_presents); }
+void LimiterPresent(bool synced) { g_synced = synced; InterlockedIncrement(&g_presents); }
+
+double LimiterFps(unsigned cap, unsigned margin, double launcher, unsigned hz, bool synced) {
+    double fps = cap;
+    if (launcher >= 20) fps = std::min(fps, launcher);
+    if (!hz) return fps;
+    // With VSync the monitor sets the pace. A limit just below it would repeat a frame now
+    // and then, so ours stays above. Windows also says 59 for 59.94.
+    if (synced) return std::min(fps, hz * 1.05);
+    if (margin && margin < 50) fps = std::min(fps, std::floor(hz * (100 - margin) / 100.0));
+    return fps;
+}
 
 // The game has one function that empties the queue. The main loop calls it, and so
 // do the waits for the render thread in the middle of a frame. Only the caller of
@@ -203,6 +221,16 @@ LONG LimiterSlowSeconds() { return g_slowSeconds; }
 
 void LimiterPoll() {
     static LONG lastInterval; static DWORD lastHz;
+    static bool faster;
+    if (g_oldTimer && !faster) {
+        faster = true;
+        // The game brings winmm.dll itself.
+        typedef UINT(WINAPI * Fn)(UINT);
+        HMODULE m = GetModuleHandleW(L"winmm.dll");
+        Fn f = m ? (Fn)(void*)GetProcAddress(m, "timeBeginPeriod") : nullptr;
+        if (f) f(1);
+        LogLine("limite de fps: relogio antigo do Windows");
+    }
     static bool otherSeen;
     if (!g_cap || !g_window) return;
     if (!otherSeen && GetModuleHandleW(L"RTSSHooks.dll")) {
@@ -215,15 +243,16 @@ void LimiterPoll() {
     if (GetMonitorInfoW(MonitorFromWindow(g_window, MONITOR_DEFAULTTOPRIMARY), &mi) &&
         EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
         hz = dm.dmDisplayFrequency;
-    double fps = g_cap;
-    if (g_fpsLimitSeen >= 20) fps = std::min(fps, g_fpsLimitSeen);
-    if (hz && g_margin && g_margin < 50) fps = std::min(fps, std::floor(hz * (100 - g_margin) / 100.0));
+    const bool synced = g_synced != 0;
+    const double fps = LimiterFps(g_cap, g_margin, g_fpsLimitSeen, hz, synced);
     LONG interval = (LONG)(g_freq / fps);
     if (interval != lastInterval || hz != lastHz) {
         lastInterval = interval; lastHz = hz;
         InterlockedExchange(&g_interval, interval);
-        if (g_pacer) g_pacer(3, interval, nullptr);
-        LogLine("limite de fps: %.0f (monitor em %lu Hz)", fps, hz);
+        // The pacer may hold a frame for 30% of the interval. At 60 fps that is 5 ms of
+        // delay in the controls, for a difference that is hard to see there.
+        if (g_pacer) g_pacer(!synced && interval <= g_freq / 115 ? 3 : 0, interval, nullptr);
+        LogLine("limite de fps: %.0f (monitor em %lu Hz%s)", fps, hz, synced ? ", VSync ligado" : "");
     }
     if (g_pacer) {
         PacerStats s = {sizeof(s), 0, 0, 0, 0, 0, 0, 0};

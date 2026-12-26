@@ -3,7 +3,7 @@
 #include <cstdlib>
 #include <set>
 
-static std::string FileStamp(const std::wstring& path) {
+std::string FileStamp(const std::wstring& path) {
     WIN32_FILE_ATTRIBUTE_DATA a;
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a)) return "0";
     char b[80];
@@ -18,7 +18,7 @@ ULONGLONG FileBytes(const std::wstring& path) {
 }
 
 // A new video driver discards its shader cache, so its version is part of the key.
-static std::string DriverVersions() {
+std::string DriverVersions() {
     const wchar_t cls[] = L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}";
     std::set<std::string> v;
     for (int i = 0; i < 32; i++) {
@@ -90,7 +90,32 @@ std::string PrecompileKey(const std::wstring& dir) {
          + "|" + (OnWine() ? LinuxDrivers() : DriverVersions());
 }
 
-static std::wstring StatePath(const std::wstring& dir) { return dir + kHelperDir + L"precompile.txt"; }
+static bool CanWrite(const std::wstring& dir) {
+    HANDLE h = CreateFileW((dir + L"write.tmp").c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(h);
+    return true;
+}
+
+std::wstring StateDir(const std::wstring& gameDir) {
+    static std::wstring known;
+    if (!known.empty()) return known;
+    wchar_t p[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(kStateDirVariable, p, MAX_PATH);
+    if (n && n < MAX_PATH) return known = p;
+    std::wstring dir = gameDir + kHelperDir;
+    if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES) CreateDirectoryW(dir.c_str(), nullptr);
+    if (!CanWrite(dir)) {
+        n = GetEnvironmentVariableW(L"LOCALAPPDATA", p, MAX_PATH);
+        std::wstring own = n && n < MAX_PATH ? std::wstring(p) + L"\\ArkhamSmooth\\" : std::wstring();
+        if (!own.empty()) CreateDirectoryW(own.c_str(), nullptr);
+        if (!own.empty() && CanWrite(own)) dir = own;
+    }
+    SetEnvironmentVariableW(kStateDirVariable, dir.c_str());
+    return known = dir;
+}
+
+static std::wstring StatePath(const std::wstring& dir) { return StateDir(dir) + L"precompile.txt"; }
 
 PrecompileState LoadPrecompileState(const std::wstring& dir) {
     PrecompileState s;

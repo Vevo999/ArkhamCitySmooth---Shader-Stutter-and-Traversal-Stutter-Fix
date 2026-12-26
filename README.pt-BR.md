@@ -10,11 +10,11 @@ Uma DLL que reduz os engasgos do Batman: Arkham City GOTY no PC, feita para o mo
 
 ### [⬇ Windows: ArkhamSmooth-Windows.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/raw/main/download/ArkhamSmooth-Windows.zip)
 
-Versão 1.6.21, 9 MB. Para atualizar, extraia por cima da versão antiga, inclusive o `ArkhamSmooth.ini`.
+Versão 1.6.24, 9 MB. Para atualizar, extraia por cima da versão antiga, inclusive o `ArkhamSmooth.ini`.
 
 ### [⬇ Linux e Steam Deck: ArkhamSmooth-Linux.zip](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/raw/main/download/ArkhamSmooth-Linux.zip)
 
-Versão 1.6.21, 6 MB. **Ainda não testada com o jogo real no Linux**: veja [Linux e Steam Deck](#linux-e-steam-deck).
+Versão 1.6.24, 6 MB. **Ainda não testada com o jogo real no Linux**: veja [Linux e Steam Deck](#linux-e-steam-deck).
 
 > [!WARNING]
 > **Não use nenhum outro limitador de fps.** Desligue os limites do RivaTuner (RTSS), do painel da NVIDIA ou da AMD e de qualquer outro programa. O ArkhamSmooth tem o próprio limitador, e dois juntos se atrapalham: em um teste com os dois ligados, o fps ficou em 165, o limite do RivaTuner, em vez de 200.
@@ -31,12 +31,15 @@ Versão 1.6.21, 6 MB. **Ainda não testada com o jogo real no Linux**: veja [Lin
 5. Desligue qualquer outro limitador de fps.
 6. Abra o jogo e espere os shaders.
 
-É preciso ter Windows de 64 bits e um driver de vídeo [compatível com o DXVK](https://github.com/doitsujin/dxvk/wiki/Driver-support). Testado só na versão da Steam, em um PC (Ryzen 7 9800X3D, RTX 5090).
+É preciso ter Windows de 64 bits. A preparação dos shaders e o ritmo igual dos quadros precisam de um driver de vídeo [compatível com o DXVK](https://github.com/doitsujin/dxvk/wiki/Driver-support). Sem ele, o ArkhamSmooth usa o DirectX do Windows e segue sem essas duas partes.
+
+> [!NOTE]
+> **A versão 1.6.24 só rodou no jogo real em um PC**: Windows, versão da Steam, Ryzen 7 9800X3D e RTX 5090. O que ela faz em outros PCs (placas de vídeo antigas, menos memória, menos núcleos) só foi testado em simulador, com um pequeno programa no lugar do jogo. Conte como foi em [Issues](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/issues).
 
 ## Linux e Steam Deck
 
 > [!CAUTION]
-> **Ninguém rodou este pacote com o jogo real no Linux ainda.** No GE-Proton 11-19, com um pequeno programa de teste no lugar do jogo, a DLL carregou, todos os 79.660 itens de shader do jogo foram preparados sem nenhum recusado, e o limitador segurou 200 fps. Esse teste usou vídeo por software, não uma placa de vídeo. As mudanças no código do próprio jogo (carga do mapa, limpeza de memória, PhysX) não puderam ser testadas ali. Conte como foi em [Issues](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/issues).
+> **Ninguém rodou este pacote com o jogo real no Linux ainda.** No GE-Proton 11-19, com a versão 1.6.21 e um pequeno programa de teste no lugar do jogo, a DLL carregou, todos os 79.660 itens de shader do jogo foram preparados sem nenhum recusado, e o limitador segurou 200 fps. Esse teste usou vídeo por software, não uma placa de vídeo. As mudanças seguintes só passaram por um teste menor do mesmo tipo. As mudanças no código do próprio jogo (carga do mapa, limpeza de memória, PhysX, distância dos objetos) não puderam ser testadas ali. Conte como foi em [Issues](https://github.com/Vevo999/ArkhamCitySmooth---Shader-Stutter-and-Traversal-Stutter-Fix/issues).
 
 1. Feche o jogo. No Steam Deck, mude para o Modo Desktop.
 2. Na Steam, clique no jogo com o botão direito e escolha **Propriedades > Compatibilidade**, depois **Proton 11** ou **GE-Proton 11**.
@@ -52,6 +55,7 @@ Versão 1.6.21, 6 MB. **Ainda não testada com o jogo real no Linux**: veja [Lin
 
 - **Driver de vídeo:** o DXVK 3 pede Mesa 25.0 ou mais novo na AMD, 25.1 na Intel e 575.51.02 na NVIDIA ([lista do DXVK](https://github.com/doitsujin/dxvk/wiki/Driver-support)).
 - **Tela do Steam Deck:** use `VrrMargin=0` e `FpsCap=60` (90 no modelo OLED) no `ArkhamSmooth.ini`.
+- **Distância dos objetos:** o pacote de Linux vem com `ObjectDistance=100`, a distância do próprio jogo, para poupar placas de vídeo mais fracas. O de Windows usa 150.
 - **O jogo não abre:** apague `d3d11.dll` e `dxgi.dll`. O jogo passa a usar os do próprio Proton, sem a preparação dos shaders.
 - **Desinstalar:** como no Windows, e tire a opção de inicialização.
 
@@ -67,8 +71,9 @@ Estas são as opções que o ArkhamSmooth define no lugar do launcher. Mude-as e
 | VSync | Desligado. Sem G-Sync ou FreeSync, use 1 se a imagem aparecer cortada | `VSync` |
 | Limite de fps | O limitador do ArkhamSmooth substitui o do jogo: 5% abaixo dos Hz do monitor, no máximo 200. Um limite menor no launcher é respeitado | `FpsCap`, `VrrMargin` |
 | Suavização do mouse | Desligada | `DirectMouse` |
-| Memória para texturas | 2047 MB, o máximo que o jogo aceita | `PoolSize` |
+| Memória para texturas | 2047 MB, o máximo que o jogo aceita, e menos em placas com pouca memória | `PoolSize` |
 | Distância de detalhe de personagens, efeitos, marcas e destroços | Aumentada | `[Override:SystemSettings]` |
+| Distância em que objetos e prédios aparecem | 150% da do jogo no Windows, sem mudança no Linux | `ObjectDistance` |
 | Intervalo da limpeza de memória | 300 s | `[Override:Engine.Engine]` |
 
 ## O que ele faz
@@ -80,22 +85,31 @@ Estas são as opções que o ArkhamSmooth define no lugar do launcher. Mude-as e
 - Carrega o mapa em fatias menores por quadro, para a carga não ocupar um quadro inteiro.
 - Divide entre várias threads a busca que o jogo faz ao limpar a memória.
 - Com o PhysX ligado, encurta as travadas ao entrar em uma área nova.
+- Mostra objetos e prédios de mais longe, para menos deles surgirem de repente.
+- Adapta-se ao PC: placa de vídeo, memória, núcleos do processador e limite de fps.
 - Evita as pausas causadas por controles desconectados e pela procura repetida de arquivos que não existem.
 
 Ele muda o jogo só na memória, nunca os arquivos no disco. Se um trecho do código do jogo não for o esperado, aquela mudança fica desligada.
 
-Ele não elimina todos os engasgos. No PC de teste (4K, MSAA 4x, PhysX desligado, `OwnCores=1`), um minuto inteiro atravessando o mapa teve média de 199,9 fps com limite de 200, com 11 saltos curtos, contra cerca de 60 nas versões anteriores. Cargas grandes do mapa ainda podem travar por 20 a 85 ms, e o PhysX baixa o fps em cenas pesadas.
+Ele não elimina todos os engasgos. No PC de teste (4K, MSAA 4x, PhysX desligado, `OwnCores=1`), com limite de 200 fps, um minuto inteiro atravessando o mapa deu:
+
+| Versão | Fps médio | Saltos curtos no minuto |
+|---|---|---|
+| 1.6.22, objetos na distância do jogo | 199,7 | 13 a 21 |
+| 1.6.24, `ObjectDistance=150` | 197,0, com o pior segundo em 155 | 17 |
+
+As versões antigas tinham cerca de 60 saltos. A queda de fps provavelmente vem dos objetos mais distantes, que dão mais trabalho à placa de vídeo. `ObjectDistance=100` desliga essa mudança. O PhysX também baixa o fps em cenas pesadas.
 
 ## Se algo der errado
 
 - **Um objeto pisca:** `AsyncPipelines=0`
 - **O jogo congela:** `FpsCap=120`. Se ainda congelar, `FastEvents=0`
 - **Áreas aparecem atrasadas:** `LoadSliceUs=0`
-- **O jogo fecha sozinho:** tente `GcThreads=0`, depois `PhysXFix=0` e `LoadSliceUs=0`
-- **Fps baixo ou irregular:** confira se nenhum outro limitador está ligado e tente desligar o PhysX no launcher
+- **O jogo fecha sozinho:** tente `GcThreads=0`, depois `PhysXFix=0`, `LoadSliceUs=0` e `ObjectDistance=100`
+- **Fps baixo ou irregular:** confira se nenhum outro limitador está ligado, tente `ObjectDistance=100` e tente desligar o PhysX no launcher
 - **Preparar os shaders de novo:** apague `ArkhamSmooth\precompile.txt`
 
-O `ArkhamSmooth.log` lista os engasgos e o que acontecia em cada um. Ele contém caminhos de pastas, que podem incluir o seu nome de usuário do Windows, então confira antes de compartilhar.
+O `ArkhamSmooth.log` lista os engasgos e o que acontecia em cada um. Ele contém caminhos de pastas, que podem incluir o seu nome de usuário do Windows, então confira antes de compartilhar. Se a pasta do jogo não aceitar gravação, ele vai para `%LOCALAPPDATA%\ArkhamSmooth`.
 
 **Desinstalar:** apague a pasta `ArkhamSmooth`, `ArkhamSmooth.ini`, `ArkhamSmooth.log`, `README-LEIAME.txt`, `dinput8.dll`, `d3d11.dll`, `dxgi.dll` e `d3d9.dll`, e devolva os arquivos guardados no passo 2.
 

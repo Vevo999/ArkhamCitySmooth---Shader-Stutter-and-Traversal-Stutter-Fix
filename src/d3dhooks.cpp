@@ -26,7 +26,7 @@ PresentFn r_Present;
 HRESULT WINAPI H_Present(void* t, UINT s, UINT f) {
     if (f & DXGI_PRESENT_TEST) return r_Present(t, s, f);
     if (!g_cfg.vsync) s = 0;
-    LimiterPresent();
+    LimiterPresent(s != 0);
     LONGLONG a = Now(); HRESULT h = r_Present(t, s, f); StatsPresent(a, Now()); return h;
 }
 
@@ -87,8 +87,9 @@ HRESULT WINAPI H_CreateDevice11(IDXGIAdapter* a, D3D_DRIVER_TYPE t, HMODULE m, U
 
 typedef HRESULT(WINAPI* Present9Fn)(void*, const RECT*, const RECT*, HWND, const RGNDATA*);
 Present9Fn r_Present9;
+bool g_synced9;
 HRESULT WINAPI H_Present9(void* t, const RECT* a, const RECT* b, HWND w, const RGNDATA* r) {
-    LimiterPresent();
+    LimiterPresent(g_synced9);
     LONGLONG s = Now(); HRESULT h = r_Present9(t, a, b, w, r); StatsPresent(s, Now()); return h;
 }
 typedef HRESULT(WINAPI* Tex9Fn)(void*, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, void**, HANDLE*);
@@ -102,6 +103,7 @@ typedef HRESULT(WINAPI* CreateDevice9Fn)(void*, UINT, D3DDEVTYPE, HWND, DWORD, D
 CreateDevice9Fn r_CreateDevice9;
 HRESULT WINAPI H_CreateDevice9(void* t, UINT a, D3DDEVTYPE ty, HWND w, DWORD f, D3DPRESENT_PARAMETERS* p, IDirect3DDevice9** o) {
     if (p && !g_cfg.vsync) p->PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    g_synced9 = p && p->PresentationInterval != D3DPRESENT_INTERVAL_IMMEDIATE;
     HRESULT h = r_CreateDevice9(t, a, ty, w, f, p, o);
     LimiterWindow(p && p->hDeviceWindow ? p->hDeviceWindow : w);
     LogLine("DX9: criar dispositivo resultado=0x%08lx", h);
@@ -122,10 +124,14 @@ FARPROC WrapD3DExport(const char* name, FARPROC real) {
     return real;
 }
 
+static HMODULE g_d3d9;
+void UseDirect3D9(HMODULE m) { g_d3d9 = m; }
+
 void* WINAPI Hook_Direct3DCreate9(UINT sdk) {
+    BeforeDirect3D9();
     typedef void*(WINAPI * Fn)(UINT);
-    static Fn real = (Fn)(void*)GetProcAddress(GetModuleHandleW(L"d3d9.dll"), "Direct3DCreate9");
+    static Fn real = (Fn)(void*)GetProcAddress(g_d3d9 ? g_d3d9 : GetModuleHandleW(L"d3d9.dll"), "Direct3DCreate9");
     void* o = real ? real(sdk) : nullptr;
-    if (o) PatchSlot(o, 16, &H_CreateDevice9, &r_CreateDevice9);
+    if (o && g_cfg.log) PatchSlot(o, 16, &H_CreateDevice9, &r_CreateDevice9);
     return o;
 }

@@ -74,6 +74,12 @@ void __thiscall Walk(void* self, GameArray* found) {
     int missed = found->count - count;
     g_checks++; g_missed += missed; g_gaveUp += s.gaveUp; g_objects = count;
     g_theirs += t3 - t2; g_theirsMost = std::max(g_theirsMost, t3 - t2);
+    // On a processor with few or busy cores the helpers may cost more than they save.
+    if (g_runs == kChecked && !missed && !s.gaveUp && g_ours > g_theirs) {
+        SetEntry(g_original);
+        g_state = "desligada: neste processador a busca do jogo e mais rapida";
+        LogLine("busca em varios nucleos %s", g_state);
+    }
     if (missed || s.gaveUp) {
         SetEntry(g_original);
         g_state = "desligada: o resultado nao foi igual ao do jogo";
@@ -104,7 +110,19 @@ void Look(const BYTE* site) {
 }
 }
 
-void GcThreadsInit(int threads) { g_threads = std::min(threads, 8); }
+int GcThreadsFor(int wanted, int processors) {
+    int n = std::min({wanted, 8, processors / 2});
+    return n < 2 ? 0 : n;
+}
+
+bool GcThreadsInit(int threads) {
+    DWORD_PTR mine = 0, all = 0;
+    GetProcessAffinityMask(GetCurrentProcess(), &mine, &all);
+    const int processors = __builtin_popcount((unsigned)mine);
+    g_threads = GcThreadsFor(threads, processors ? processors : 1);
+    if (!g_threads) LogLine("busca em varios nucleos desligada: poucos processadores (%d)", processors);
+    return g_threads != 0;
+}
 
 LONG WINAPI Gc_InterlockedIncrement(LONG volatile* p) {
     if (!g_looked && IsMainThread()) Look((const BYTE*)__builtin_return_address(0));
